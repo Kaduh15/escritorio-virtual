@@ -7,8 +7,37 @@ import { DemoSource } from './demoSource';
 import { OpenBotSource } from './openbotSource';
 import type { OfficeSource } from './source';
 
+// Carrega variáveis de um arquivo .env na pasta atual, se existir. Variáveis já
+// definidas no ambiente têm prioridade; a ausência do arquivo não é erro.
+try {
+  process.loadEnvFile();
+} catch {
+  // .env é opcional
+}
+
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DIST_DIR = resolve(HERE, '../../dist');
+
+/**
+ * O servidor pode rodar de três formas:
+ * - direto de `src/server/main.ts` (interface em `../../dist`);
+ * - empacotado como `server.mjs` na raiz do projeto (interface em `./dist`);
+ * - dentro do container Docker (interface em `/app/dist`).
+ * `OFFICE_DIST_DIR` tem prioridade quando definido.
+ */
+function resolveDistDir(): string {
+  const candidates = [
+    process.env.OFFICE_DIST_DIR?.trim(),
+    resolve(HERE, 'dist'),
+    resolve(HERE, '../dist'),
+    resolve(HERE, '../../dist'),
+  ].filter((value): value is string => Boolean(value));
+  for (const candidate of candidates) {
+    if (existsSync(resolve(candidate, 'index.html'))) return resolve(candidate);
+  }
+  return resolve(candidates[0] ?? resolve(HERE, 'dist'));
+}
+
+const DIST_DIR = resolveDistDir();
 
 function argValue(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);

@@ -44,6 +44,8 @@ Outros comandos:
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | Testes unitários (Vitest) |
 | `npm run build` | Typecheck + build do front em `dist/` |
+| `npm run build:server` | Empacota o servidor em `dist-server/server.mjs` (esbuild) |
+| `npm run build:deploy` | `build` + `build:server` (usado no Dockerfile) |
 
 ### Variáveis de ambiente
 
@@ -57,6 +59,63 @@ Outros comandos:
 
 Também é possível escolher a fonte pela URL (`?source=openbot` ou `?source=demo`) ou pelo
 seletor no topo da barra lateral; a escolha fica salva no navegador.
+
+## Deploy em VPS com Docker
+
+O jeito recomendado de rodar o escritório numa VPS (inclusive ARM64): um container
+com interface + servidor empacotados, publicado só em `127.0.0.1` e exposto com HTTPS pela
+sua tailnet via Tailscale. Não precisa de Node/npm na VPS — só Docker.
+
+```bash
+# na VPS, dentro da pasta do projeto
+cp .env.example .env        # ajuste OPENBOT_DATA_DIR se o OpenBot estiver em outro lugar
+docker compose up -d --build
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:4173
+# abra https://<nome-da-vps>.<sua-tailnet>.ts.net:8443/
+```
+
+Ou o script que faz tudo (cria `.env`, sobe o container, testa `/api/health` e configura o
+Tailscale sem tocar em outras regras existentes):
+
+```bash
+./scripts/setup-vps.sh --data-dir /var/lib/openbot/.config/OpenBot
+```
+
+**Variáveis de deploy** (`.env`):
+
+| Variável | Padrão | Descrição |
+| --- | --- | --- |
+| `OPENBOT_DATA_DIR` | `/var/lib/openbot/.config/OpenBot` | Diretório do OpenBot nesta VPS que contém `openbot.db` (+ `-wal`/`-shm`). É o diretório inteiro que entra no container, não só o arquivo, por causa do WAL. Ex.: `/var/lib/openbot/.config/OpenBot` na instalação hosted/systemd; em instalações Docker do OpenBot, aponte para o volume correspondente. |
+| `OFFICE_PORT` | `4173` | Porta publicada **somente em `127.0.0.1`** no host |
+| `OFFICE_SOURCE` | `openbot` | Fonte padrão ao abrir (`openbot` ou `demo`) |
+| `OPENBOT_POLL_MS` | `1000` | Intervalo de leitura do banco |
+
+**Atualizar depois de adicionar funcionalidades:**
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+**Replicar em outra VPS:** instale Docker (e Tailscale, se for usar), copie/clone o projeto,
+crie o `.env` com o `OPENBOT_DATA_DIR` daquela VPS e rode `docker compose up -d --build` +
+`sudo tailscale serve --bg --https=8443 http://127.0.0.1:4173`. A imagem é construída nativa
+na arquitetura da VPS (amd64 ou arm64).
+
+**Detalhes e segurança do container:**
+
+- O container roda como root **apenas** para conseguir ler o `openbot.db` (modo `600`, dono
+  `openbot` na VPS). O filesystem do container é somente leitura (`read_only: true`, `/tmp` em
+  tmpfs) e usa `no-new-privileges`. O código continua abrindo o SQLite com `readOnly: true` e
+  nunca escreve no banco.
+- A porta fica presa ao loopback do host; quem expõe é o Tailscale serve (HTTPS automático,
+  restrito à sua tailnet) ou um proxy seu (Caddy/Nginx com autenticação, se quiser internet
+  aberta).
+- `docker compose logs -f escritorio` mostra os logs; `curl http://127.0.0.1:4173/api/health`
+  mostra o estado e a fonte padrão.
+
+Para gerar localmente o mesmo pacote do container (interface + `server.mjs` empacotado):
+`npm run build:deploy` (saída em `dist/` e `dist-server/`).
 
 ## O que você vê
 

@@ -16,7 +16,9 @@
     "start": "npm run build && tsx src/server/main.ts --serve",
     "serve": "tsx src/server/main.ts --serve",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "build:server": "esbuild src/server/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-server/server.mjs --external:node:sqlite",
+    "build:deploy": "npm run build && npm run build:server"
   },
   "dependencies": {
     "@fontsource/silkscreen": "^5.1.0",
@@ -31,6 +33,7 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.4.6",
