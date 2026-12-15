@@ -1,0 +1,39 @@
+{
+  "name": "escritorio-virtual",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Escritório virtual isométrico em pixel art que mostra os agentes do OpenBot trabalhando ao vivo.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"tsx watch src/server/main.ts\" \"vite\"",
+    "dev:api": "tsx watch src/server/main.ts",
+    "dev:web": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "start": "npm run build && tsx src/server/main.ts --serve",
+    "serve": "tsx src/server/main.ts --serve",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@fontsource/silkscreen": "^5.1.0",
+    "pixi.js": "^8.6.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  }
+}
