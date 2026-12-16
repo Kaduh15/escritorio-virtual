@@ -52,6 +52,10 @@ export function agentSignature(agent: AgentSnapshot): string {
     agent.currentTask,
     agent.provider,
     agent.model,
+    agent.workspaceName ?? null,
+    agent.threadTitle ?? null,
+    agent.lastActivityAt ?? null,
+    agent.sessionState ?? null,
   ]);
 }
 

@@ -1042,8 +1042,14 @@ export class OfficeScene {
     // 4. Spots de reunião e lounge (únicos enquanto durar o grupo).
     this.assignRooms(validAgents, behaviors);
 
-    // 5. Calcula alvo efetivo de cada agente.
+    // 5. Calcula alvo efetivo de cada agente. Spots de destino de um passeio
+    // ambiente em andamento contam como ocupados para evitar sobreposição.
     const targetCounts = new Map<string, number>();
+    for (const other of this.entities.values()) {
+      const tripSpot = other.ambientTrip?.destSpot;
+      if (!tripSpot) continue;
+      targetCounts.set(tripSpot.id, (targetCounts.get(tripSpot.id) ?? 0) + 1);
+    }
     for (const agent of validAgents) {
       const entity = this.entities.get(agent.id);
       if (!entity) continue;

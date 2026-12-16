@@ -281,6 +281,26 @@ describe('readOpenBotAgents', () => {
     expect(agent.activity?.label).toBe('2 mensagens não lidas');
   });
 
+  it('resolve cursor com sufixo :user quando through_message_id aponta para o id base', () => {
+    const db = makeDb();
+    const id = addAgent(db, { threadId: 't1' });
+    db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t1', ?, 'turn')`).run(id);
+    db.prepare(
+      `INSERT INTO projection_thread_reads (thread_id, member_id, through_message_id) VALUES ('t1', 'user-member', 'm2')`,
+    ).run();
+    for (const [messageId, ordinal] of [
+      ['m1', 1],
+      ['m2:user', 2],
+      ['m3', 3],
+      ['m4:assistant', 4],
+    ] as const) {
+      db.prepare(
+        `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', ?, ?, 'assistant', 'final_answer')`,
+      ).run(messageId, ordinal);
+    }
+    expect(read(db)[0].unreadCount).toBe(2);
+  });
+
   it('usa o cursor do membro usuário quando member_id difere do agentId (ex.: uuid real)', () => {
     const db = makeDb();
     const id = addAgent(db, { threadId: 't1' });
@@ -306,7 +326,7 @@ describe('readOpenBotAgents', () => {
     expect(agent.activity?.kind).toBe('unread');
   });
 
-  it('prefere o cursor do agentId quando existem cursors do agente e do usuário', () => {
+  it('prioriza o cursor do membro usuário mesmo quando o agente tem cursor mais recente', () => {
     const db = makeDb();
     const id = addAgent(db, { threadId: 't1' });
     db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t1', ?, 'turn')`).run(id);
@@ -326,8 +346,8 @@ describe('readOpenBotAgents', () => {
         `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', ?, ?, 'assistant', 'final_answer')`,
       ).run(messageId, ordinal);
     }
-    // Cursor do agente (m3) vence o do usuário (m1): resta só m4.
-    expect(read(db)[0].unreadCount).toBe(1);
+    // Cursor do usuário (m1) vence o do agente (m3): restam m2, m3 e m4.
+    expect(read(db)[0].unreadCount).toBe(3);
   });
 
   it('ignora tipos internos e mensagens que não são do agente/assistant', () => {

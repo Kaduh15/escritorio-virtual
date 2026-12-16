@@ -52,6 +52,7 @@ Outros comandos:
 | Variável | Padrão | Descrição |
 | --- | --- | --- |
 | `OPENBOT_DB_PATH` | Linux `~/.config/OpenBot/openbot.db` · macOS `~/Library/Application Support/OpenBot/openbot.db` · Windows `%APPDATA%\OpenBot\openbot.db` | Caminho do banco SQLite do OpenBot (somente leitura) |
+| `OPENBOT_AGENTS_DIR` | `~/OpenBot/Agents` (no Docker: `/openbot/Agents`) | Raiz dos workspaces dos agentes para medir tamanho e obter o nome; caminhos fora dela ou com symlink são ignorados |
 | `OPENBOT_POLL_MS` | `1000` | Intervalo de leitura do banco do OpenBot |
 | `OFFICE_SOURCE` | `auto` | Fonte padrão ao abrir: `openbot`, `demo` ou `auto` (OpenBot se o banco existir; senão, demonstração) |
 | `PORT` | `8787` (dev) / `4173` (`--serve`) | Porta do servidor |
@@ -86,6 +87,7 @@ Tailscale sem tocar em outras regras existentes):
 | Variável | Padrão | Descrição |
 | --- | --- | --- |
 | `OPENBOT_DATA_DIR` | `/var/lib/openbot/.config/OpenBot` | Diretório do OpenBot nesta VPS que contém `openbot.db` (+ `-wal`/`-shm`). É o diretório inteiro que entra no container, não só o arquivo, por causa do WAL. Ex.: `/var/lib/openbot/.config/OpenBot` na instalação hosted/systemd; em instalações Docker do OpenBot, aponte para o volume correspondente. |
+| `OPENBOT_AGENTS_HOST_DIR` | `/var/lib/openbot/OpenBot/Agents` | Diretório de workspaces dos agentes no host, montado **somente leitura** em `/openbot/Agents` para o painel mostrar nome e tamanho do workspace |
 | `OFFICE_PORT` | `4173` | Porta publicada **somente em `127.0.0.1`** no host |
 | `OFFICE_SOURCE` | `openbot` | Fonte padrão ao abrir (`openbot` ou `demo`) |
 | `OPENBOT_POLL_MS` | `1000` | Intervalo de leitura do banco |
@@ -119,18 +121,29 @@ Para gerar localmente o mesmo pacote do container (interface + `server.mjs` empa
 
 ## O que você vê
 
-- **Escritório isométrico pixel art** com cinco ambientes: mesas de trabalho, sala de reunião
-  com paredes de vidro, lounge (sofá, poltrona, estante), copa (balcão, máquina de café,
-  geladeira, banquetas) e recepção.
+- **Escritório isométrico pixel art** com cinco ambientes: open space com **16 mesas em ilhas/pods**
+  (mesas frente a frente e em L, corredores e orientações variadas) e vagas extras de pé para
+  excedentes sem compartilhar PC; sala de reunião com paredes de vidro, lounge (sofá, poltrona,
+  estante), copa (balcão, máquina de café, geladeira, banquetas) e recepção.
 - **Agentes animados** com aparência determinística (pele, cabelo e camiseta derivados de
   `avatarSeed` + matiz): andam por pathfinding, sentam-se para digitar, levam café, participam
-  de reuniões e mostram balões de status.
+  de reuniões e mostram balões de status. Uma camada de ambiente dá vida ao escritório:
+  digitação e micro-gestos no posto, pausas curtas, conversas entre ociosos e pequenos passeios
+  à copa/lounge/recepção com retorno ao posto — sempre só visual, sem mudar o status real, e
+  desligada em `prefers-reduced-motion`.
 - **Monitores que mudam de estado**: código rolando quando trabalham, tela acesa quando
   disponíveis, tela cinza com barras de pausa quando aguardam você e tela apagada quando
   ausentes.
-- **HUD flutuante**: barra lateral com agentes agrupados por estado, relógio, seletor de fonte,
-  ticker de atividades recentes, cartão do agente selecionado (tarefa atual, tempo no estado,
-  não lidas, workspace, provedor/modelo, fase) e botão **Seguir no escritório**.
+- **HUD flutuante**: barra lateral com agentes agrupados por estado, busca e filtros
+  (todos/trabalhando/bloqueados/não lidas/ociosos), **Central de atenção** priorizada,
+  **`Ctrl+K`** para pular direto a um agente, notificações opcionais do navegador (com contagem
+  no título da aba), **Timeline** filtrável e **Copiar resumo**, além do cartão do agente
+  selecionado com não lidas explícitas, workspace (nome + tamanho), thread, sessão, última
+  atividade, tarefa atual, tempo no estado, provedor/modelo, fase, atividades recentes e botão
+  **Seguir no escritório**. Tudo é **somente leitura** no OpenBot (sem enviar mensagens ou
+  acordar agentes).
+- **Personalizar**: painel no HUD para editar identidade, 4 temas, decoração, nomes das salas e
+  apelidos/cores dos agentes, com salvar, exportar/importar JSON e restaurar padrão.
 - **Estados vazios e de erro amigáveis**: sem agentes no OpenBot, banco ausente ou servidor
   fora do ar, com atalho para a demonstração e para tentar novamente.
 - **Navegação**: arraste para mover, roda do mouse para zoom, duplo clique para reenquadrar,
@@ -174,11 +187,17 @@ detecta tabelas e colunas opcionais antes de usar e degrada com elegância quand
   6. `stopped` — nenhuma sessão.
 - **Atividade**: maior peso entre `waiting` (100), `unread` (80), `responded` (60) e
   `working` (20). Não lidas são contadas comparando o ordinal das mensagens com o cursor em
-  `projection_thread_reads`.
-- **Tarefa atual**: título da thread mais recente em `projection_agent_threads`.
-- **Workspace**: tamanho em disco medido com segurança (somente dentro de
-  `~/OpenBot/Agents/agent-*`, sem seguir symlinks, com cache de 60 s); apenas o total em
-  bytes chega à interface.
+  `projection_thread_reads` (o cursor é localizado pelo `member_id` real do usuário na thread,
+  não pelo id do agente), contando apenas respostas visíveis do agente após o cursor e
+  ignorando mensagens internas (`thought`, `commentary`, `system`, `tool`, etc.).
+- **Tarefa e thread**: título mais recente em `projection_agent_threads` e título da thread
+  principal em `projection_threads`.
+- **Workspace**: nome da pasta + tamanho em disco medido com segurança dentro de
+  `OPENBOT_AGENTS_DIR` (padrão `~/OpenBot/Agents`; sem seguir symlinks, com cache de 60 s).
+  Apenas o nome da pasta (basename) e o total em bytes chegam à interface — nunca o caminho
+  absoluto.
+- **Campos extras**: `threadTitle`, `sessionState` e `lastActivityAt` (última evidência
+  observada) acompanham o agente no snapshot.
 
 Se o banco sumir, for substituído ou ficar ilegível, o elenco é limpo (os agentes não ficam
 “fantasma”) e a interface mostra um aviso com opção de tentar de novo ou abrir a demonstração.
@@ -228,11 +247,13 @@ src/
     App.tsx, components/   HUD (sidebar, cartão, ticker, estados, seletor)
     styles.css             tema visual
     office/
-      layout.ts            planta, móveis, vagas, A* (módulo puro)
+      layout.ts            planta em pods, móveis, vagas, overflow, A* (módulo puro)
+      ambient.ts           agenda pura de vida/interação visual dos agentes
+      visualConfig.ts      paletas de tema/decoração e helpers de diff da config
       pixel.ts             helpers de canvas/pixel art e caixas isométricas
       backdrop.ts          piso, tapetes, paredes, janelas, letreiros
       sprites.ts           móveis, monitores, plantas, balões, personagens, vidro
-      OfficeScene.ts       cena Pixi: entidades, movimento, câmera, seleção
+      OfficeScene.ts       cena Pixi: entidades, movimento, câmera, seleção, ambiente
       OfficeCanvas.tsx     componente React que monta a cena
 tests/                     testes unitários (Vitest)
 ```
@@ -243,6 +264,7 @@ tests/                     testes unitários (Vitest)
 | --- | --- |
 | `GET /api/health` | `{ ok: true, sources, defaultSource, static }` |
 | `GET /api/sources` | Fontes disponíveis, detalhe de cada uma e fonte padrão |
+| `GET/HEAD/PUT /api/config` | Configuração de personalização (ler/gravar; ver seção abaixo) |
 | `GET /api/stream?source=openbot\|demo` | SSE: primeiro `snapshot`; depois `agent`, `remove`, `event`, `error` |
 
 No modo de desenvolvimento a API roda em `127.0.0.1:8787`; com `--serve` (produção), o mesmo
@@ -263,8 +285,8 @@ apelidos/matiz dos agentes) é exposta pela API local e persistida em JSON:
 
 O arquivo fica em `office-config.json` dentro do diretório definido por `OFFICE_CONFIG_DIR`
 (padrão local: `data/office-config.json`, ignorado pelo git; no Docker Compose: `/config`,
-volume nomeado `escritorio-config`). A interface de personalização (painel "Personalizar")
-chega na Onda 2.
+volume nomeado `escritorio-config`). A interface é o painel **Personalizar** no HUD, com
+salvar, exportar/importar JSON e restaurar padrão.
 
 ```bash
 curl http://127.0.0.1:4173/api/config

@@ -158,6 +158,7 @@ interface OptionalStatements {
   recentActivity: Statement | null;
   activeTurn: Statement | null;
   delivery: Statement | null;
+  userMember: Statement | null;
   readExact: Statement | null;
   readFallback: Statement | null;
   cursorOrdinal: Statement | null;
@@ -309,6 +310,15 @@ function prepareOptional(db: DatabaseSync): OptionalStatements {
               WHERE recipient_agent_id = ? AND status = 'completed'`,
           )
         : null,
+    userMember:
+      hasAll(reads, ['thread_id', 'member_id', 'through_message_id'])
+        ? tryPrepare(
+            db,
+            `SELECT member_id FROM projection_thread_reads
+              WHERE member_id NOT IN (SELECT agent_id FROM projection_agents)
+              GROUP BY member_id ORDER BY COUNT(*) DESC, MIN(updated_at) ASC LIMIT 1`,
+          )
+        : null,
     readExact:
       hasAll(reads, ['thread_id', 'member_id', 'through_message_id'])
         ? tryPrepare(
@@ -321,7 +331,7 @@ function prepareOptional(db: DatabaseSync): OptionalStatements {
         ? tryPrepare(
             db,
             `SELECT through_message_id FROM projection_thread_reads
-              WHERE thread_id = ? AND member_id != ? ${readOrder} LIMIT 1`,
+              WHERE thread_id = ? ${readOrder} LIMIT 1`,
           )
         : null,
     cursorOrdinal:
@@ -383,7 +393,9 @@ function lookupCursorOrdinal(stmt: Statement, threadId: string, through: string)
   const candidates = [through];
   const stripped = through.replace(/:(assistant|user)$/i, '');
   if (stripped && stripped !== through) candidates.push(stripped);
-  if (!through.toLowerCase().endsWith(':assistant')) candidates.push(`${through}:assistant`);
+  const lower = through.toLowerCase();
+  if (!lower.endsWith(':assistant')) candidates.push(`${through}:assistant`);
+  if (!lower.endsWith(':user')) candidates.push(`${through}:user`);
   for (const candidate of candidates) {
     const row = stmt.get(threadId, candidate) as Row | undefined;
     if (typeof row?.ordinal === 'number' && Number.isFinite(row.ordinal)) return row.ordinal;
@@ -395,9 +407,10 @@ function lookupCursorOrdinal(stmt: Statement, threadId: string, through: string)
  * Contagem de não lidas por thread.
  *
  * Regra adotada (alinhada ao OpenBot):
- * - Prefere o cursor em `projection_thread_reads` cujo `member_id` é o próprio
- *   agentId; se não existir, usa o cursor da thread para o membro usuário
- *   (outro `member_id`, o mais recente por `updated_at`).
+ * - Prefere o cursor em `projection_thread_reads` do membro usuário (o
+ *   `member_id` que não é nenhum agentId; se houver vários, o mais frequente,
+ *   desempatando pelo mais antigo). Se não houver membro usuário, usa o cursor
+ *   da própria thread.
  * - Sem linha de leitura para a thread, considera 0 não lidas (o OpenBot
  *   inicializa o cursor na mensagem mais recente).
  * - Linha presente com `through_message_id` nulo (thread marcada como não
@@ -409,10 +422,16 @@ function lookupCursorOrdinal(stmt: Statement, threadId: string, through: string)
  * - Só contam respostas visíveis do agente/assistant; tipos internos
  *   (thought/commentary/system/tool/plan etc.) são ignorados.
  */
-function countUnread(stmt: OptionalStatements, threadId: string, agentId: string): number {
+function countUnread(stmt: OptionalStatements, threadId: string): number {
   if (!stmt.readExact && !stmt.readFallback) return 0;
-  let row = stmt.readExact?.get(threadId, agentId) as Row | undefined;
-  if (!row && stmt.readFallback) row = stmt.readFallback.get(threadId, agentId) as Row | undefined;
+  const userMemberRow = stmt.userMember?.get() as Row | undefined;
+  const userMember = typeof userMemberRow?.member_id === 'string' ? userMemberRow.member_id : null;
+  let row: Row | undefined;
+  if (userMember && stmt.readExact) {
+    row = stmt.readExact.get(threadId, userMember) as Row | undefined;
+  } else if (stmt.readFallback) {
+    row = stmt.readFallback.get(threadId) as Row | undefined;
+  }
   if (!row) return 0;
 
   const through = typeof row.through_message_id === 'string' && row.through_message_id ? row.through_message_id : null;
@@ -488,7 +507,7 @@ export function readOpenBotAgents(
       sessionState = str(session?.state, 40);
 
       if (threadId) {
-        unreadCount = countUnread(stmt, threadId, agentId);
+        unreadCount = countUnread(stmt, threadId);
         if (stmt.lastMessageAt) {
           lastMessageAt = parseTime((stmt.lastMessageAt.get(threadId) as Row | undefined)?.at);
         }
