@@ -2375,6 +2375,45 @@ export function buildBubbleTextures(): BubbleTextures {
   return { textures, anchorX: 10, anchorY: 18, width: BUBBLE_W, height: BUBBLE_H };
 }
 
+export interface ChatBubbleTextures {
+  frames: Texture[];
+  anchorX: number;
+  anchorY: number;
+  width: number;
+  height: number;
+}
+
+/** Balão de conversa (camada ambiente: chat entre agentes pareados). */
+export function buildChatBubbleTextures(): ChatBubbleTextures {
+  const frames: Texture[] = [];
+  for (let f = 0; f < 3; f += 1) {
+    const { canvas, ctx } = createCanvas(BUBBLE_W, BUBBLE_H);
+    const pen = new PixelPen(ctx, BUBBLE_W, BUBBLE_H);
+    drawBubbleBase(pen, '#f0fdf4', '#15803d');
+    const cx = 9;
+    const cy = 7;
+    // Balão maior (esquerda) e balão menor (direita), alternando o rabicho.
+    pen.rect(cx - 6, cy - 4, 8, 5, '#dcfce7');
+    pen.hline(cx - 6, cx + 1, cy - 4, '#16a34a');
+    pen.hline(cx - 6, cx + 1, cy, '#16a34a');
+    pen.vline(cx - 6, cy - 4, cy, '#16a34a');
+    pen.vline(cx + 1, cy - 4, cy, '#16a34a');
+    pen.px(cx - 4, cy + 1, '#16a34a');
+    pen.px(cx - 3, cy + 1, '#dcfce7');
+    pen.rect(cx - 4, cy - 2, 4, 1, '#15803d');
+    pen.rect(cx, cy - 2, 6, 4, '#bbf7d0');
+    pen.hline(cx, cx + 5, cy - 2, '#16a34a');
+    pen.hline(cx, cx + 5, cy + 1, '#16a34a');
+    pen.vline(cx, cy - 2, cy + 1, '#16a34a');
+    pen.vline(cx + 5, cy - 2, cy + 1, '#16a34a');
+    const dotShift = f % 3;
+    pen.px(cx + 2 + dotShift, cy, '#15803d');
+    pen.px(cx + 4, cy - 1 + (f % 2), '#15803d');
+    frames.push(textureFromCanvas(canvas));
+  }
+  return { frames, anchorX: 10, anchorY: 18, width: BUBBLE_W, height: BUBBLE_H };
+}
+
 /* Plaquinha de nome (hover/seleção). */
 
 export interface NameTagTexture {

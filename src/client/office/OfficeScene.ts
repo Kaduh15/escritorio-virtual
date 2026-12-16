@@ -8,9 +8,11 @@ import { Application, Container, Sprite, Texture, type Ticker } from 'pixi.js';
 import { resolveBehavior, type ActionKind, type Behavior, type BubbleKind } from '../../domain/behavior';
 import type { AgentSnapshot, OfficePhase, SourceId } from '../../shared/types';
 import {
+  CAFE_SPOTS,
   DESK_OVERFLOW_SPOTS,
   DESKS,
   LOUNGE_POOL,
+  LOUNGE_SPOTS,
   MEETING_SPOTS,
   WORLD_H,
   WORLD_W,
@@ -27,6 +29,7 @@ import {
   buildAvatarSheet,
   buildAvatarSpec,
   buildBubbleTextures,
+  buildChatBubbleTextures,
   buildFurnitureSet,
   buildGlassPieces,
   buildMonitorTextures,
@@ -35,6 +38,7 @@ import {
   type AvatarSheet,
   type AvatarSpec,
   type BubbleTextures,
+  type ChatBubbleTextures,
   type CharAnimKey,
   type CharView,
   type FurniturePiece,
@@ -46,6 +50,14 @@ import {
 import { PixelPen, createCanvas, hashString, textureFromCanvas } from './pixel';
 import { buildBackdrop, buildLabelLayer } from './backdrop';
 import { createDefaultOfficeConfig, type OfficeConfig } from '../../shared/officeConfig';
+import {
+  createAmbientEngine,
+  type AmbientActivity,
+  type AmbientAgentInput,
+  type AmbientPlace,
+  type AmbientState,
+  type AmbientTripTarget,
+} from './ambient';
 import {
   agentHueKey,
   backdropKey,
@@ -88,6 +100,27 @@ const MEETING_OVERFLOW: Spot[] = [
   { id: 'meeting-extra-0', group: 'meeting', seat: { gx: 22.6, gy: 7.6 }, stand: [22, 7], facing: 'back', sit: false },
   { id: 'meeting-extra-1', group: 'meeting', seat: { gx: 24.4, gy: 7.6 }, stand: [24, 7], facing: 'back', sit: false },
 ];
+
+/** Semente fixa do motor ambiente (camada visual determinística). */
+const AMBIENT_SEED = 0x0a3b1e;
+
+/** Spots de apoio da copa/recepção usados só em passeios ambientes. */
+const CAFE_TRIP_SPOTS: Spot[] = [
+  ...CAFE_SPOTS,
+  { id: 'ambient-cafe-0', group: 'cafe', seat: { gx: 12.5, gy: 14.5 }, stand: [12, 14], facing: 'right', sit: false },
+  { id: 'ambient-cafe-1', group: 'cafe', seat: { gx: 17.5, gy: 13.5 }, stand: [17, 13], facing: 'left', sit: false },
+];
+const LOUNGE_TRIP_SPOTS: Spot[] = [...LOUNGE_SPOTS, ...LOUNGE_OVERFLOW];
+const RECEPTION_TRIP_SPOTS: Spot[] = [
+  { id: 'ambient-reception-0', group: 'lounge', seat: { gx: 24.5, gy: 18.5 }, stand: [24, 18], facing: 'front', sit: false },
+  { id: 'ambient-reception-1', group: 'lounge', seat: { gx: 24.5, gy: 16.5 }, stand: [24, 16], facing: 'front', sit: false },
+];
+
+interface AmbientTrip {
+  target: AmbientTripTarget;
+  destSpot: Spot;
+  stage: 'outbound' | 'staying';
+}
 
 type EntityMode = 'hidden' | 'walking' | 'settling' | 'arrived' | 'fading';
 
@@ -132,6 +165,12 @@ interface AgentEntity {
   deskIndex: number | null;
   bubbleFrame: number;
   depth: number;
+  /** Spot real da atribuição (mesa/overflow/reunião/lounge). */
+  baseSpot: Spot | null;
+  /** Último estado do motor ambiente (camada pura visual). */
+  ambientState: AmbientState | null;
+  /** Passeio ambiente em andamento (ida/estada); volta ao baseSpot ao cancelar. */
+  ambientTrip: AmbientTrip | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -279,6 +318,7 @@ export class OfficeScene {
   private glass: GlassPiece[] = [];
   private monitors: Map<Facing, MonitorTextures> | null = null;
   private bubbles: BubbleTextures | null = null;
+  private chatBubbles: ChatBubbleTextures | null = null;
   private shadowTex: Texture | null = null;
   private ringTex: Texture | null = null;
   private nameTags = new Map<string, NameTagTexture>();
@@ -289,6 +329,10 @@ export class OfficeScene {
     state: MonitorState;
     frame: number;
   }> = [];
+
+  // Motor ambiente (atividade no posto + passeios de idle).
+  private readonly ambientEngine = createAmbientEngine({ seed: AMBIENT_SEED, enabled: true });
+  private ambientClockMs = 0;
 
   // Estado dos agentes.
   private entities = new Map<string, AgentEntity>();
@@ -326,6 +370,8 @@ export class OfficeScene {
   private motionQuery: MediaQueryList | null = null;
   private readonly onMotionPreferenceChange = (event: MediaQueryListEvent): void => {
     this.reduceMotion = event.matches;
+    this.ambientEngine.setEnabled(!this.reduceMotion);
+    if (this.reduceMotion) this.cancelAllAmbientTrips();
   };
 
   constructor(host: HTMLElement, options: OfficeSceneOptions) {
@@ -475,6 +521,7 @@ export class OfficeScene {
 
     // Texturas diversas.
     this.bubbles = buildBubbleTextures();
+    this.chatBubbles = buildChatBubbleTextures();
     this.shadowTex = buildShadowTexture().texture;
     this.ringTex = buildRingTexture();
     this.appliedHueKey = agentHueKey(this.config);
@@ -594,6 +641,9 @@ export class OfficeScene {
     this.entities.clear();
     this.knownIds.clear();
     this.roomAssignments.clear();
+    this.ambientEngine.reset();
+    this.ambientEngine.setEnabled(!this.reduceMotion);
+    this.ambientClockMs = 0;
     this.hoveredId = null;
     this.refreshDesks();
     if (this.canvas) this.canvas.style.cursor = 'grab';
@@ -767,6 +817,7 @@ export class OfficeScene {
     if (typeof window.matchMedia === 'function') {
       this.motionQuery = window.matchMedia(REDUCED_MOTION_QUERY);
       this.reduceMotion = this.motionQuery.matches;
+      this.ambientEngine.setEnabled(!this.reduceMotion);
       this.motionQuery.addEventListener('change', this.onMotionPreferenceChange);
     }
   }
@@ -1210,6 +1261,9 @@ export class OfficeScene {
       deskIndex: null,
       bubbleFrame: -1,
       depth: entry.gx + entry.gy,
+      baseSpot: null,
+      ambientState: null,
+      ambientTrip: null,
     };
     world.addChild(root);
     return entity;
@@ -1261,10 +1315,17 @@ export class OfficeScene {
     entity.sharedRank = sharedRank;
 
     if (newKey === prevKey) {
-      if (spot) entity.spot = spot;
+      if (spot) {
+        entity.baseSpot = spot;
+        // Em passeio ambiente, o spot efetivo continua sendo o destino do trip.
+        if (!entity.ambientTrip) entity.spot = spot;
+      }
       return;
     }
     entity.targetKey = newKey;
+    // Atribuição real mudou: cancela qualquer passeio ambiente e vai ao novo alvo.
+    entity.ambientTrip = null;
+    entity.baseSpot = spot;
 
     if (!spot) {
       // Ausente: para onde estiver e some suavemente.
@@ -1356,6 +1417,11 @@ export class OfficeScene {
     // Com "reduzir movimento", o relógio decorativo congela (balões, pulso do
     // anel, oscilação de monitores e respiração dos personagens).
     if (!this.reduceMotion) this.time += dt;
+
+    // Camada ambiente: atividades no posto e passeios de idle (relógio próprio
+    // acumulado com o dt limitado, para pausar junto com a aba).
+    this.ambientClockMs += dt * 1000;
+    this.updateAmbient();
 
     // Follow do agente selecionado (suave; instantâneo com reduzir movimento).
     if (this.followSelected && this.pointers.size === 0 && this.selectedId) {
@@ -1473,6 +1539,7 @@ export class OfficeScene {
     const spot = e.spot;
     const sitting = !!spot?.sit && arrived;
     const moving = e.mode === 'walking';
+    const ambientActivity = this.currentAmbientActivity(e, arrived);
 
     // Animação / view.
     let animKey: CharAnimKey;
@@ -1500,13 +1567,15 @@ export class OfficeScene {
     // Frame.
     let frame = 0;
     const phase = e.phase;
+    const ambientTyping = ambientActivity === 'typing';
     if (animKey.startsWith('walk_')) {
       frame = Math.floor(e.walkClock * 9 + phase * 0.1) % 4;
     } else if (animKey === 'idle_front' || animKey === 'idle_back' || animKey === 'idle_left') {
-      frame = Math.floor(this.time * 1.7 + phase) % 2;
+      const rate = ambientTyping ? 5.5 : 1.7;
+      frame = Math.floor(this.time * rate + phase) % 2;
     } else if (animKey.startsWith('sit_')) {
-      const typing = spot?.group === 'desk' && e.action === 'typing' && e.mode === 'arrived';
-      frame = typing ? Math.floor(this.time * 5 + phase) % 2 : Math.floor(this.time * 1.05 + phase) % 2;
+      const typing = ambientTyping || (spot?.group === 'desk' && e.action === 'typing' && e.mode === 'arrived');
+      frame = typing ? Math.floor(this.time * 5.5 + phase) % 2 : Math.floor(this.time * 1.05 + phase) % 2;
     } else {
       frame = Math.floor(this.time * 1.3 + phase) % 2;
     }
@@ -1519,8 +1588,38 @@ export class OfficeScene {
     }
     e.sprite.scale.x = flip ? -1 : 1;
 
-    // Posição no mundo.
-    const off = sharedOffset(e.sharedRank);
+    // Micro-gestos ambientes no sprite (sem trocar a pose sentada).
+    let gestureX = 0;
+    let gestureY = 0;
+    if (!this.reduceMotion && ambientActivity && arrived) {
+      const t = this.time;
+      switch (ambientActivity) {
+        case 'typing':
+          gestureY = Math.floor(t * 5.5 + phase) % 2 === 1 ? -1 : 0;
+          break;
+        case 'stretch':
+          gestureY = -Math.round(1.5 + Math.sin(t * 4.2 + phase) * 1.5);
+          break;
+        case 'lookaround':
+          gestureX = Math.round(Math.sin(t * 2.4 + phase) * 1);
+          break;
+        case 'thinking':
+          gestureY = Math.floor(t * 1.6 + phase) % 2 === 1 ? -1 : 0;
+          break;
+        case 'chat':
+          gestureY = Math.floor(t * 4.2 + phase) % 2 === 1 ? -1 : 0;
+          break;
+        case 'coffee':
+          gestureY = Math.floor(t * 2.2 + phase) % 2 === 1 ? -1 : 0;
+          break;
+        default:
+          break;
+      }
+    }
+    e.sprite.position.set(gestureX, gestureY);
+
+    // Posição no mundo. Passeios ambientes nunca usam sharedOffset/PC.
+    const off = e.ambientTrip ? { x: 0, y: 0 } : sharedOffset(e.sharedRank);
     const wp = project(e.pos.gx, e.pos.gy);
     e.root.position.set(Math.round(wp.x + off.x), Math.round(wp.y + off.y));
 
@@ -1530,7 +1629,7 @@ export class OfficeScene {
       const seatPos = arrived ? spot.seat : e.pos;
       depth = seatPos.gx + seatPos.gy + sitDepthBias(spot);
     }
-    depth += e.sharedRank * 0.01;
+    depth += (e.ambientTrip ? 0 : e.sharedRank) * 0.01;
     e.depth = depth;
     const z = depthZ(depth);
     // Só marca o container para reordenação quando a profundidade muda de fato.
@@ -1543,13 +1642,40 @@ export class OfficeScene {
     // Sombra.
     e.shadow.visible = !sitting;
 
-    // Balão de status.
-    const showBubble = e.bubbleKind !== null && e.mode === 'arrived' && e.alpha > 0.5;
-    if (showBubble && e.bubbleKind && this.bubbles) {
-      const kind = e.bubbleKind;
-      const list = this.bubbles.textures[kind];
-      const rate = kind === 'typing' ? 4.2 : kind === 'dots' ? 2.6 : kind === 'question' ? 2.2 : kind === 'warning' ? 2.4 : 1.6;
-      const bf = Math.floor(this.time * rate + phase * 2) % list.length;
+    // Balão de status + camada ambiente (o status crítico sempre prevalece).
+    const baseBubble = e.bubbleKind;
+    const criticalBubble = baseBubble === 'question' || baseBubble === 'warning';
+    let bubbleKind: BubbleKind | null = baseBubble;
+    let chatBubble = false;
+    if (ambientActivity && !criticalBubble) {
+      if (ambientActivity === 'chat') {
+        bubbleKind = null;
+        chatBubble = true;
+      } else if (ambientActivity === 'typing') {
+        bubbleKind = 'typing';
+      } else if (ambientActivity === 'thinking') {
+        bubbleKind = 'dots';
+      } else if (ambientActivity === 'coffee') {
+        bubbleKind = 'coffee';
+      } else if (ambientActivity === 'lookaround' || ambientActivity === 'stretch') {
+        // Acordado/em pausa: não exibe o "zzz" de sono do comportamento base.
+        if (bubbleKind === 'zzz') bubbleKind = null;
+      }
+    }
+    let bubbleList: Texture[] | null = null;
+    let bubbleRate = 1.6;
+    if (chatBubble && this.chatBubbles) {
+      bubbleList = this.chatBubbles.frames;
+      bubbleRate = 3.2;
+    } else if (bubbleKind && this.bubbles) {
+      bubbleList = this.bubbles.textures[bubbleKind];
+      bubbleRate =
+        bubbleKind === 'typing' ? 4.2 : bubbleKind === 'dots' ? 2.6 : bubbleKind === 'question' ? 2.2 : bubbleKind === 'warning' ? 2.4 : 1.6;
+    }
+    const showBubble = bubbleList !== null && e.mode === 'arrived' && e.alpha > 0.5;
+    if (showBubble && bubbleList) {
+      const list = bubbleList;
+      const bf = Math.floor(this.time * bubbleRate + phase * 2) % list.length;
       if (e.bubbleFrame !== bf || e.bubble.texture !== list[bf]) {
         e.bubbleFrame = bf;
         e.bubble.texture = list[bf];
@@ -1558,13 +1684,19 @@ export class OfficeScene {
       const float = Math.sin(this.time * 2.2 + phase * 3) * 1.0;
       const baseY = sitting ? -24 : -27;
       e.bubble.position.set(0, Math.round(baseY + float));
-      if (kind === 'question') {
+      if (bubbleKind === 'question') {
         const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.4 + phase);
         const s = 1.08 + pulse * 0.12;
         e.bubble.scale.set(s);
-      } else if (kind === 'warning') {
+      } else if (bubbleKind === 'warning') {
         const pulse = 0.5 + 0.5 * Math.sin(this.time * 5.0 + phase);
         e.bubble.scale.set(1 + pulse * 0.06);
+      } else if (chatBubble) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.8 + phase);
+        e.bubble.scale.set(1.04 + pulse * 0.06);
+      } else if (bubbleKind === 'typing') {
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.5 + phase);
+        e.bubble.scale.set(1 + (this.reduceMotion ? 0 : pulse * 0.04));
       } else {
         e.bubble.scale.set(1);
       }
@@ -1590,6 +1722,123 @@ export class OfficeScene {
     if (e.nameTag.visible) {
       e.nameTag.position.set(0, sitting ? -41 : -45);
     }
+  }
+
+  /* -------------------------- Ambiente --------------------------- */
+
+  private ambientPlaceOf(spot: Spot | null): AmbientPlace {
+    if (!spot) return null;
+    if (spot.group === 'desk') return spot.id.startsWith('desk-overflow') ? 'overflow' : 'desk';
+    if (spot.group === 'meeting') return 'meeting';
+    if (spot.group === 'cafe') return 'cafe';
+    if (spot.group === 'lounge') return 'lounge';
+    return null;
+  }
+
+  private updateAmbient(): void {
+    const inputs: AmbientAgentInput[] = [];
+    for (const e of this.entities.values()) {
+      inputs.push({ id: e.id, phase: e.data.phase, place: this.ambientPlaceOf(e.baseSpot) });
+    }
+    const states = this.ambientEngine.update(this.ambientClockMs, inputs);
+    for (const e of this.entities.values()) {
+      const state = states.get(e.id) ?? null;
+      e.ambientState = state;
+      this.syncAmbientTrip(e, state);
+    }
+  }
+
+  private pickAmbientTripSpot(target: AmbientTripTarget, agentId: string): Spot | null {
+    const candidates =
+      target === 'coffee'
+        ? CAFE_TRIP_SPOTS
+        : target === 'lounge'
+          ? LOUNGE_TRIP_SPOTS
+          : RECEPTION_TRIP_SPOTS;
+    const used = new Set<string>();
+    for (const other of this.entities.values()) {
+      if (other.id === agentId) continue;
+      if (other.baseSpot) used.add(other.baseSpot.id);
+      if (other.ambientTrip) used.add(other.ambientTrip.destSpot.id);
+    }
+    for (const spot of candidates) {
+      if (!used.has(spot.id)) return spot;
+    }
+    return null;
+  }
+
+  private syncAmbientTrip(e: AgentEntity, state: AmbientState | null): void {
+    const wanted = state && state.trip && !this.reduceMotion && e.data.phase === 'idle' ? state.trip : null;
+    if (e.ambientTrip) {
+      const trip = e.ambientTrip;
+      if (
+        wanted !== trip.target ||
+        !e.baseSpot ||
+        e.mode === 'fading' ||
+        e.mode === 'hidden'
+      ) {
+        this.cancelAmbientTrip(e);
+        return;
+      }
+      if (trip.stage === 'outbound' && e.mode === 'arrived' && e.spot?.id === trip.destSpot.id) {
+        trip.stage = 'staying';
+      }
+      return;
+    }
+    if (!wanted || !e.baseSpot) return;
+    // Só sai do posto depois de chegar nele (evita passeio em cima da entrada).
+    if (e.mode !== 'arrived' || e.spot?.id !== e.baseSpot.id) return;
+    const dest = this.pickAmbientTripSpot(wanted, e.id);
+    if (!dest) return;
+    e.ambientTrip = { target: wanted, destSpot: dest, stage: 'outbound' };
+    e.spot = dest;
+    e.targetAlpha = 1;
+    this.startWalkTo(e, dest);
+    this.refreshDesksSoft(e);
+  }
+
+  private cancelAmbientTrip(e: AgentEntity): void {
+    if (!e.ambientTrip) return;
+    e.ambientTrip = null;
+    if (!e.baseSpot) return;
+    if (e.spot?.id !== e.baseSpot.id || e.mode !== 'arrived') {
+      e.spot = e.baseSpot;
+      e.targetAlpha = 1;
+      this.startWalkTo(e, e.baseSpot);
+    } else {
+      e.spot = e.baseSpot;
+    }
+    this.refreshDesksSoft(e);
+  }
+
+  private cancelAllAmbientTrips(): void {
+    for (const e of this.entities.values()) {
+      if (e.ambientTrip) this.cancelAmbientTrip(e);
+    }
+  }
+
+  /** Atividade ambiente efetiva para o visual (sem alterar dados/fase). */
+  private currentAmbientActivity(e: AgentEntity, arrived: boolean): AmbientActivity | null {
+    const state = e.ambientState;
+    if (!state) return null;
+    const spot = e.spot;
+    const onTripStay = !!e.ambientTrip && e.ambientTrip.stage === 'staying' && arrived;
+    if (onTripStay) {
+      if (!state.trip) return null;
+      return state.activity;
+    }
+    const atBase =
+      !e.ambientTrip &&
+      arrived &&
+      !!spot &&
+      !!e.baseSpot &&
+      spot.id === e.baseSpot.id;
+    if (!atBase) return null;
+    if (state.trip !== null) {
+      // Passeio pedido mas ainda não iniciado (ex.: sem spot livre): não finge café no posto.
+      return state.activity === 'coffee' ? 'lookaround' : state.activity;
+    }
+    return state.activity;
   }
 
   private updateMonitors(): void {
@@ -1674,6 +1923,10 @@ export class OfficeScene {
       for (const list of Object.values(this.bubbles.textures)) for (const tex of list) destroyTexture(tex);
       this.bubbles = null;
     }
+    if (this.chatBubbles) {
+      for (const tex of this.chatBubbles.frames) destroyTexture(tex);
+      this.chatBubbles = null;
+    }
     destroyTexture(this.shadowTex);
     this.shadowTex = null;
     destroyTexture(this.ringTex);
@@ -1681,6 +1934,7 @@ export class OfficeScene {
     for (const tag of this.nameTags.values()) destroyTexture(tag.texture);
     this.nameTags.clear();
     this.monitorSprites = [];
+    this.ambientEngine.reset();
     this.pointers.clear();
     this.drag = null;
     this.pinch = null;
