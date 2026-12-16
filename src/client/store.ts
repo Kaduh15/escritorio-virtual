@@ -16,10 +16,17 @@ import type {
   SourceId,
   SourceInfo,
 } from '../shared/types';
+import {
+  detectAgentNotifications,
+  notificationSnapshot,
+  type AgentNotification,
+  type AgentNotificationSnapshot,
+} from './components/hudLogic';
 
 /** Máximo de eventos mantidos na memória do cliente. */
 export const MAX_EVENTS = 40;
 export const SOURCE_STORAGE_KEY = 'escritorio-virtual:source';
+export const NOTIFICATIONS_STORAGE_KEY = 'escritorio-virtual:notifications';
 
 export type ConnectionStatus = 'loading' | 'connecting' | 'open' | 'error';
 
@@ -335,6 +342,9 @@ export interface OfficeStore {
   connectionError: string | null;
   fatalError: boolean;
   hasSnapshot: boolean;
+  /** Notificações do navegador (opt-in persistido em localStorage). */
+  notificationsEnabled: boolean;
+  notificationsError: string | null;
 
   /** Configuração aplicada no HUD (inclui edições locais ainda não salvas). */
   config: OfficeConfig;
@@ -360,13 +370,55 @@ export interface OfficeStore {
   setSource: (id: SourceId) => void;
   retry: () => void;
   selectAgent: (id: string | null) => void;
+  /** Seleciona o agente e liga o follow (usado pela atenção, busca e timeline). */
+  focusAgent: (id: string) => void;
   toggleFollow: () => void;
+  toggleNotifications: () => Promise<void>;
   dismissError: () => void;
 }
 
 let stream: EventSource | null = null;
 let generation = 0;
 let initStarted = false;
+/** Último estado conhecido de cada agente; nulo até o primeiro snapshot (sem notificar na carga). */
+let notificationBaseline: AgentNotificationSnapshot | null = null;
+
+function readNotificationsPreference(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(NOTIFICATIONS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistNotificationsPreference(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // armazenamento local indisponível
+  }
+}
+
+function dispatchNotifications(notifications: AgentNotification[]): void {
+  if (notifications.length === 0) return;
+  const state = useOfficeStore.getState();
+  if (!state.notificationsEnabled) return;
+  if (typeof window === 'undefined' || typeof window.Notification === 'undefined') return;
+  if (window.Notification.permission !== 'granted') return;
+  for (const item of notifications) {
+    try {
+      // Título e corpo são genéricos: nunca incluem tarefa, thread ou conteúdo de mensagem.
+      new window.Notification(item.title, {
+        body: item.body,
+        tag: `escritorio-virtual:${item.agentId}:${item.kind}`,
+      });
+    } catch {
+      // alguns navegadores bloqueiam o construtor (ex.: exigem service worker)
+    }
+  }
+}
 
 function closeStream(): void {
   generation += 1;
@@ -384,6 +436,16 @@ function applyMessage(message: ServerMessage, myGeneration: number): void {
   switch (message.kind) {
     case 'snapshot': {
       const { payload } = message;
+      const previous = notificationBaseline;
+      notificationBaseline = notificationSnapshot(payload.agents);
+      if (previous) {
+        const config = useOfficeStore.getState().config;
+        dispatchNotifications(
+          detectAgentNotifications(previous, payload.agents, (agent) =>
+            resolveAgentDisplay(config, agent).name,
+          ),
+        );
+      }
       set((state) => ({
         agents: sortAgents(payload.agents),
         events: normalizeEvents(payload.events),
@@ -403,6 +465,27 @@ function applyMessage(message: ServerMessage, myGeneration: number): void {
     }
     case 'agent': {
       const incoming = message.agent;
+      if (notificationBaseline) {
+        const before = notificationBaseline[incoming.id];
+        notificationBaseline = {
+          ...notificationBaseline,
+          [incoming.id]: {
+            phase: incoming.phase,
+            unreadCount:
+              Number.isFinite(incoming.unreadCount) && incoming.unreadCount > 0
+                ? incoming.unreadCount
+                : 0,
+          },
+        };
+        if (before) {
+          const config = useOfficeStore.getState().config;
+          dispatchNotifications(
+            detectAgentNotifications({ [incoming.id]: before }, [incoming], (agent) =>
+              resolveAgentDisplay(config, agent).name,
+            ),
+          );
+        }
+      }
       set((state) => {
         const index = state.agents.findIndex((agent) => agent.id === incoming.id);
         if (index < 0) return { agents: sortAgents([...state.agents, incoming]) };
@@ -413,6 +496,11 @@ function applyMessage(message: ServerMessage, myGeneration: number): void {
       break;
     }
     case 'remove': {
+      if (notificationBaseline) {
+        const nextBaseline = { ...notificationBaseline };
+        delete nextBaseline[message.agentId];
+        notificationBaseline = nextBaseline;
+      }
       set((state) => ({
         agents: state.agents.filter((agent) => agent.id !== message.agentId),
         selectedAgentId: state.selectedAgentId === message.agentId ? null : state.selectedAgentId,
@@ -441,6 +529,7 @@ function openStream(id: SourceId, info: SourceInfo | null, clearData: boolean): 
   closeStream();
   const myGeneration = generation;
   const set = useOfficeStore.setState;
+  if (clearData) notificationBaseline = null;
 
   set((state) => ({
     sourceId: id,
@@ -493,6 +582,8 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
   connectionError: null,
   fatalError: false,
   hasSnapshot: false,
+  notificationsEnabled: readNotificationsPreference(),
+  notificationsError: null,
 
   config: createDefaultOfficeConfig(),
   configLoaded: false,
@@ -711,8 +802,54 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
     set({ selectedAgentId: id });
   },
 
+  focusAgent: (id) => {
+    if (!get().agents.some((agent) => agent.id === id)) return;
+    set({ selectedAgentId: id, followSelected: true });
+  },
+
   toggleFollow: () => {
     set((state) => ({ followSelected: !state.followSelected }));
+  },
+
+  toggleNotifications: async () => {
+    if (get().notificationsEnabled) {
+      persistNotificationsPreference(false);
+      set({ notificationsEnabled: false, notificationsError: null });
+      return;
+    }
+    if (typeof window === 'undefined' || typeof window.Notification === 'undefined') {
+      persistNotificationsPreference(false);
+      set({
+        notificationsEnabled: false,
+        notificationsError: 'Notificações não são suportadas neste navegador.',
+      });
+      return;
+    }
+    try {
+      let permission = window.Notification.permission;
+      if (permission === 'default') {
+        permission = await window.Notification.requestPermission();
+      }
+      if (permission === 'granted') {
+        persistNotificationsPreference(true);
+        set({ notificationsEnabled: true, notificationsError: null });
+      } else {
+        persistNotificationsPreference(false);
+        set({
+          notificationsEnabled: false,
+          notificationsError:
+            permission === 'denied'
+              ? 'Permissão de notificações negada pelo navegador.'
+              : 'Permissão de notificações não concedida.',
+        });
+      }
+    } catch {
+      persistNotificationsPreference(false);
+      set({
+        notificationsEnabled: false,
+        notificationsError: 'Não foi possível ativar as notificações.',
+      });
+    }
   },
 
   dismissError: () => {

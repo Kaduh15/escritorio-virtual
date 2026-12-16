@@ -2,9 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import OfficeCanvas from './office/OfficeCanvas';
 import { ActivityTicker } from './components/ActivityTicker';
 import { AgentCard } from './components/AgentCard';
+import { AttentionPanel } from './components/AttentionPanel';
+import { CommandPalette } from './components/CommandPalette';
 import { CustomizePanel } from './components/CustomizePanel';
 import { EmptyState } from './components/EmptyState';
 import { Sidebar } from './components/Sidebar';
+import { TimelinePanel } from './components/TimelinePanel';
+import { countPendingAgents, formatDocumentTitle } from './components/hudLogic';
 import { useOfficeStore } from './store';
 
 const MOBILE_QUERY = '(max-width: 899px)';
@@ -21,11 +25,15 @@ export default function App() {
   const selectedAgentId = useOfficeStore((state) => state.selectedAgentId);
   const followSelected = useOfficeStore((state) => state.followSelected);
   const selectAgent = useOfficeStore((state) => state.selectAgent);
+  const focusAgent = useOfficeStore((state) => state.focusAgent);
   const sourceId = useOfficeStore((state) => state.sourceId);
   const source = useOfficeStore((state) => state.source);
   const defaultSource = useOfficeStore((state) => state.defaultSource);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => !isMobileViewport());
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
     void init();
@@ -33,9 +41,26 @@ export default function App() {
   }, [init, loadConfig]);
 
   useEffect(() => {
-    const name = config.identity.name.trim() || 'Escritório Virtual';
-    document.title = `${name} — escritório virtual`;
-  }, [config.identity.name]);
+    document.title = formatDocumentTitle(
+      config.identity.name.trim() || 'Escritório Virtual',
+      countPendingAgents(agents),
+    );
+  }, [config.identity.name, agents]);
+
+  // Ctrl+K / Cmd+K abre a paleta de busca para pular diretamente para um agente.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      setCustomizeOpen(false);
+      setAttentionOpen(false);
+      setTimelineOpen(false);
+      setPaletteOpen(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia(MOBILE_QUERY);
@@ -82,6 +107,42 @@ export default function App() {
   const openSidebar = useCallback(() => setSidebarOpen(true), []);
   const openCustomize = useCallback(() => setCustomizeOpen(true), []);
   const closeCustomize = useCallback(() => setCustomizeOpen(false), []);
+  const openAttention = useCallback(() => {
+    setAttentionOpen(true);
+    if (isMobileViewport()) setSidebarOpen(false);
+  }, []);
+  const closeAttention = useCallback(() => setAttentionOpen(false), []);
+  const openTimeline = useCallback(() => {
+    setTimelineOpen(true);
+    if (isMobileViewport()) setSidebarOpen(false);
+  }, []);
+  const closeTimeline = useCallback(() => setTimelineOpen(false), []);
+  const openPalette = useCallback(() => {
+    setPaletteOpen(true);
+    if (isMobileViewport()) setSidebarOpen(false);
+  }, []);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+
+  const handlePanelSelect = useCallback(
+    (id: string, close: () => void) => {
+      focusAgent(id);
+      close();
+      if (isMobileViewport()) setSidebarOpen(false);
+    },
+    [focusAgent],
+  );
+  const handleAttentionSelect = useCallback(
+    (id: string) => handlePanelSelect(id, closeAttention),
+    [handlePanelSelect, closeAttention],
+  );
+  const handlePaletteSelect = useCallback(
+    (id: string) => handlePanelSelect(id, closePalette),
+    [handlePanelSelect, closePalette],
+  );
+  const handleTimelineSelect = useCallback(
+    (id: string) => handlePanelSelect(id, closeTimeline),
+    [handlePanelSelect, closeTimeline],
+  );
 
   const activeSourceId = sourceId ?? source?.id ?? defaultSource;
 
@@ -105,11 +166,23 @@ export default function App() {
           onClose={closeSidebar}
           onSelectAgent={handleSelectAgent}
           onOpenCustomize={openCustomize}
+          onOpenAttention={openAttention}
+          onOpenTimeline={openTimeline}
+          onOpenPalette={openPalette}
         />
         <ActivityTicker />
         <AgentCard />
         <EmptyState />
         {customizeOpen ? <CustomizePanel onClose={closeCustomize} /> : null}
+        {attentionOpen ? (
+          <AttentionPanel onClose={closeAttention} onSelect={handleAttentionSelect} />
+        ) : null}
+        {timelineOpen ? (
+          <TimelinePanel onClose={closeTimeline} onSelectAgent={handleTimelineSelect} />
+        ) : null}
+        {paletteOpen ? (
+          <CommandPalette onClose={closePalette} onSelect={handlePaletteSelect} />
+        ) : null}
       </div>
     </div>
   );
