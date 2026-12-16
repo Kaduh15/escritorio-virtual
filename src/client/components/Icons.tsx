@@ -135,3 +135,39 @@ export function IconMonitor(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+export function IconSearch(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="7" cy="7" r="4.4" />
+      <path d="M10.4 10.4 14 14" />
+    </StrokeIcon>
+  );
+}
+
+export function IconBell(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M4 11.2V7.4a4 4 0 0 1 8 0v3.8l1.2 1.6H2.8L4 11.2z" />
+      <path d="M6.6 13.8a1.5 1.5 0 0 0 2.8 0" />
+    </StrokeIcon>
+  );
+}
+
+export function IconList(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M5.4 4h8M5.4 8h8M5.4 12h8" />
+      <path d="M2.6 4h.01M2.6 8h.01M2.6 12h.01" strokeWidth="2.2" />
+    </StrokeIcon>
+  );
+}
+
+export function IconCopy(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="5.4" y="5.4" width="8" height="8" rx="1.5" />
+      <path d="M2.8 10.6V4a1.2 1.2 0 0 1 1.2-1.2h6.4" />
+    </StrokeIcon>
+  );
+}

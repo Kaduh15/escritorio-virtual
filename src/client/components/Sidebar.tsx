@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   groupLabel,
   plural,
@@ -10,9 +10,25 @@ import type { AgentSnapshot, SourceId, SourceInfo } from '../../shared/types';
 import type { ConnectionStatus } from '../store';
 import { useOfficeStore } from '../store';
 import { Avatar } from './Avatar';
-import { IconAlert, IconClose, IconPanelLeft, IconSliders, LogoMark } from './Icons';
+import {
+  AGENT_FILTER_CHIPS,
+  buildAttentionQueue,
+  filterAgents,
+  type AgentFilterChip,
+} from './hudLogic';
+import {
+  IconAlert,
+  IconBell,
+  IconClose,
+  IconList,
+  IconPanelLeft,
+  IconSearch,
+  IconSliders,
+  LogoMark,
+} from './Icons';
 import { SourceSwitch } from './SourceSwitch';
 import { Clock } from './Timers';
+import { useNow } from './useNow';
 
 interface SidebarProps {
   open: boolean;
@@ -20,6 +36,9 @@ interface SidebarProps {
   onClose: () => void;
   onSelectAgent: (id: string) => void;
   onOpenCustomize: () => void;
+  onOpenAttention: () => void;
+  onOpenTimeline: () => void;
+  onOpenPalette: () => void;
 }
 
 const GROUP_ORDER: { label: string; tone: Tone }[] = [
@@ -177,7 +196,16 @@ function Notice({ tone, text, onDismiss }: NoticeProps) {
   );
 }
 
-export function Sidebar({ open, onOpen, onClose, onSelectAgent, onOpenCustomize }: SidebarProps) {
+export function Sidebar({
+  open,
+  onOpen,
+  onClose,
+  onSelectAgent,
+  onOpenCustomize,
+  onOpenAttention,
+  onOpenTimeline,
+  onOpenPalette,
+}: SidebarProps) {
   const config = useOfficeStore((state) => state.config);
   const sources = useOfficeStore((state) => state.sources);
   const source = useOfficeStore((state) => state.source);
@@ -188,10 +216,37 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent, onOpenCustomize 
   const selectedAgentId = useOfficeStore((state) => state.selectedAgentId);
   const connectionError = useOfficeStore((state) => state.connectionError);
   const fatalError = useOfficeStore((state) => state.fatalError);
+  const notificationsEnabled = useOfficeStore((state) => state.notificationsEnabled);
+  const notificationsError = useOfficeStore((state) => state.notificationsError);
+  const toggleNotifications = useOfficeStore((state) => state.toggleNotifications);
   const setSource = useOfficeStore((state) => state.setSource);
   const dismissError = useOfficeStore((state) => state.dismissError);
+  const [query, setQuery] = useState('');
+  const [chip, setChip] = useState<AgentFilterChip>('all');
+  const now = useNow(30_000);
 
-  const groups = useMemo(() => buildGroups(agents), [agents]);
+  const attentionCount = useMemo(
+    () =>
+      buildAttentionQueue(agents, now, {
+        resolveName: (agent) => {
+          const override = getAgentOverride(config, agent.id);
+          return override?.alias?.trim() || agent.name;
+        },
+      }).length,
+    [agents, config, now],
+  );
+
+  const filtered = useMemo(
+    () =>
+      filterAgents(agents, {
+        query,
+        chip,
+        aliasFor: (id) => getAgentOverride(config, id)?.alias ?? null,
+      }),
+    [agents, query, chip, config],
+  );
+  const groups = useMemo(() => buildGroups(filtered), [filtered]);
+  const filtersActive = query.trim() !== '' || chip !== 'all';
   const activeId: SourceId | null = sourceId ?? source?.id ?? null;
   const activeInfo = sources.find((entry) => entry.id === activeId) ?? source;
   // O snapshot do SSE é a informação mais recente da fonte atual; na falta dele,
@@ -240,6 +295,51 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent, onOpenCustomize 
         >
           <IconSliders size={16} />
           <span className="sidebar-reopen__label">Personalizar</span>
+        </button>
+        <button
+          type="button"
+          className="sidebar-reopen customize-reopen"
+          onClick={onOpenAttention}
+          aria-label={`Abrir central de atenção (${attentionCount})`}
+          aria-haspopup="dialog"
+          title="Central de atenção"
+        >
+          <IconAlert size={16} />
+          <span className="sidebar-reopen__label">Atenção</span>
+          <span className="count-badge count-badge--attention">{attentionCount}</span>
+        </button>
+        <button
+          type="button"
+          className="sidebar-reopen customize-reopen"
+          onClick={onOpenTimeline}
+          aria-label="Abrir timeline e resumo"
+          aria-haspopup="dialog"
+          title="Timeline e resumo"
+        >
+          <IconList size={16} />
+          <span className="sidebar-reopen__label">Timeline</span>
+        </button>
+        <button
+          type="button"
+          className="sidebar-reopen customize-reopen"
+          onClick={() => void toggleNotifications()}
+          aria-pressed={notificationsEnabled}
+          aria-label={
+            notificationsEnabled
+              ? 'Desativar notificações do navegador'
+              : 'Ativar notificações do navegador'
+          }
+          title={
+            notificationsError ??
+            (notificationsEnabled
+              ? 'Notificações ativas — clique para desativar'
+              : 'Ativar notificações do navegador')
+          }
+        >
+          <IconBell size={16} />
+          <span className="sidebar-reopen__label">
+            {notificationsEnabled ? 'Notificações on' : 'Notificações'}
+          </span>
         </button>
       </div>
     );
@@ -295,11 +395,71 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent, onOpenCustomize 
 
         <div className="sidebar__rule" aria-hidden="true" />
 
+        <div className="sidebar__search">
+          <div className="search-box">
+            <IconSearch size={15} className="search-box__icon" />
+            <input
+              type="search"
+              className="search-box__input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Buscar por nome, papel, tarefa…"
+              aria-label="Buscar agentes na lista"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className="search-box__kbd"
+              onClick={onOpenPalette}
+              aria-label="Abrir paleta de busca (Ctrl+K)"
+              title="Abrir paleta de busca (Ctrl+K)"
+            >
+              Ctrl K
+            </button>
+          </div>
+          <div className="filter-chips" role="group" aria-label="Filtrar agentes">
+            {AGENT_FILTER_CHIPS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className="filter-chip"
+                aria-pressed={chip === entry.id}
+                onClick={() => setChip(entry.id)}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="sidebar__list">
-          {groups.length === 0 ? (
+          {agents.length === 0 ? (
             <p className="sidebar__empty">Nenhum agente no momento.</p>
+          ) : groups.length === 0 ? (
+            <div className="sidebar__empty sidebar__empty--filtered">
+              <p>Nenhum agente encontrado.</p>
+              {filtersActive ? (
+                <button
+                  type="button"
+                  className="btn btn--small"
+                  onClick={() => {
+                    setQuery('');
+                    setChip('all');
+                  }}
+                >
+                  Limpar filtros
+                </button>
+              ) : null}
+            </div>
           ) : (
-            groups.map((group, index) => {
+            <>
+              {filtersActive ? (
+                <p className="sidebar__filter-count">
+                  {plural(filtered.length, 'agente exibido', 'agentes exibidos')} de {agents.length}
+                </p>
+              ) : null}
+              {groups.map((group, index) => {
               const headingId = headingIdFor(group, index);
               return (
                 <section key={group.label} className="agent-group" aria-labelledby={headingId}>
@@ -318,11 +478,48 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent, onOpenCustomize 
                   </ul>
                 </section>
               );
-            })
+            })}
+            </>
           )}
         </div>
 
         <footer className="sidebar__footer">
+          <div className="sidebar-tools">
+            <button
+              type="button"
+              className="sidebar-tool-btn sidebar-tool-btn--attention"
+              onClick={onOpenAttention}
+              aria-haspopup="dialog"
+            >
+              <IconAlert size={15} />
+              <span>Atenção</span>
+              <span className="tool-badge">{attentionCount}</span>
+            </button>
+            <button type="button" className="sidebar-tool-btn" onClick={onOpenTimeline} aria-haspopup="dialog">
+              <IconList size={15} />
+              <span>Timeline</span>
+            </button>
+            <button
+              type="button"
+              className="sidebar-tool-btn sidebar-tool-btn--notify"
+              aria-pressed={notificationsEnabled}
+              onClick={() => void toggleNotifications()}
+              title={
+                notificationsError ??
+                (notificationsEnabled
+                  ? 'Notificações ativas — clique para desativar'
+                  : 'Ativar notificações do navegador')
+              }
+            >
+              <IconBell size={15} />
+              <span>{notificationsEnabled ? 'Notificações ativas' : 'Ativar notificações'}</span>
+            </button>
+          </div>
+          {notificationsError ? (
+            <p className="sidebar__notify-error" role="status">
+              {notificationsError}
+            </p>
+          ) : null}
           <button
             type="button"
             className="customize-open-btn"

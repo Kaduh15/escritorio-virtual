@@ -1,10 +1,20 @@
 import { useEffect } from 'react';
-import { cleanText, formatBytes, plural, resolveBehavior } from '../../domain/behavior';
+import { cleanText, resolveBehavior } from '../../domain/behavior';
 import type { OfficePhase, SourceInfo } from '../../shared/types';
 import { resolveAgentDisplay, useOfficeStore } from '../store';
 import { Avatar } from './Avatar';
+import {
+  agentActivities,
+  agentLastActivity,
+  formatDateTime,
+  formatSessionState,
+  formatThreadTitle,
+  formatUnreadCount,
+  formatUnreadHint,
+  formatWorkspace,
+} from './hudLogic';
 import { IconClose, IconTarget } from './Icons';
-import { DurationText } from './Timers';
+import { DurationText, RelativeTime } from './Timers';
 
 const PHASE_DESCRIPTION: Record<OfficePhase, string> = {
   working: 'Executando uma tarefa ativa no OpenBot.',
@@ -15,6 +25,8 @@ const PHASE_DESCRIPTION: Record<OfficePhase, string> = {
   stopped: 'Não há sessão ativa no OpenBot.',
   meeting: 'Reunido com o time na sala de reunião.',
 };
+
+const AGENT_ACTIVITY_LIMIT = 5;
 
 function providerModelLabel(provider: string | null, model: string | null): string {
   const cleanProvider = cleanText(provider, 60);
@@ -29,6 +41,7 @@ export function AgentCard() {
       ? state.agents.find((entry) => entry.id === state.selectedAgentId) ?? null
       : null,
   );
+  const events = useOfficeStore((state) => state.events);
   const source: SourceInfo | null = useOfficeStore((state) => state.source);
   const config = useOfficeStore((state) => state.config);
   const followSelected = useOfficeStore((state) => state.followSelected);
@@ -51,9 +64,14 @@ export function AgentCard() {
   const display = resolveAgentDisplay(config, agent);
   const showOriginalName = display.name !== agent.name;
   const task = cleanText(agent.currentTask, 180) ?? '—';
-  const unread = agent.unreadCount > 0 ? String(agent.unreadCount) : '—';
-  const unreadHint =
-    agent.unreadCount > 0 ? plural(agent.unreadCount, 'não lida', 'não lidas') : null;
+  const unread = formatUnreadCount(agent.unreadCount);
+  const unreadHint = agent.unreadCount > 0 ? formatUnreadHint(agent.unreadCount) : null;
+  const workspace = formatWorkspace(agent.workspaceName, agent.workspaceBytes);
+  const threadTitle = formatThreadTitle(agent.threadTitle);
+  const sessionState = formatSessionState(agent.sessionState);
+  const lastActivity = agentLastActivity(agent);
+  const lastActivityLabel = formatDateTime(lastActivity);
+  const activities = agentActivities(events, agent.id, AGENT_ACTIVITY_LIMIT);
 
   return (
     <aside className="agent-card" aria-label={`Detalhes de ${display.name}`}>
@@ -101,12 +119,18 @@ export function AgentCard() {
           <dd className="detail__value detail__value--pixel">{agent.phase}</dd>
         </div>
         <div className="detail">
-          <dt className="detail__label">Workspace</dt>
-          <dd className="detail__value">{formatBytes(agent.workspaceBytes)}</dd>
-        </div>
-        <div className="detail">
           <dt className="detail__label">Mensagens não lidas</dt>
           <dd className="detail__value">{unread}</dd>
+        </div>
+        <div className="detail">
+          <dt className="detail__label">Sessão</dt>
+          <dd className="detail__value">{sessionState}</dd>
+        </div>
+        <div className="detail detail--wide">
+          <dt className="detail__label">Workspace</dt>
+          <dd className="detail__value" title={workspace}>
+            {workspace}
+          </dd>
         </div>
         <div className="detail detail--wide">
           <dt className="detail__label">Tarefa atual</dt>
@@ -115,8 +139,23 @@ export function AgentCard() {
           </dd>
         </div>
         <div className="detail detail--wide">
+          <dt className="detail__label">Thread principal</dt>
+          <dd className="detail__value" title={threadTitle}>
+            {threadTitle}
+          </dd>
+        </div>
+        <div className="detail">
+          <dt className="detail__label">Última atividade</dt>
+          <dd className="detail__value" title={lastActivity ?? undefined}>
+            {lastActivityLabel}
+          </dd>
+        </div>
+        <div className="detail">
           <dt className="detail__label">Provedor / modelo</dt>
-          <dd className="detail__value" title={providerModelLabel(agent.provider, agent.model)}>
+          <dd
+            className="detail__value"
+            title={providerModelLabel(agent.provider, agent.model)}
+          >
             {providerModelLabel(agent.provider, agent.model)}
           </dd>
         </div>
@@ -125,6 +164,28 @@ export function AgentCard() {
           <dd className="detail__value">{source?.label ?? '—'}</dd>
         </div>
       </dl>
+
+      <section className="agent-activities" aria-labelledby="agent-activities-title">
+        <h3 id="agent-activities-title" className="agent-activities__title">
+          Últimas atividades
+        </h3>
+        {activities.length === 0 ? (
+          <p className="agent-activities__empty">Sem atividades registradas para este agente.</p>
+        ) : (
+          <ol className="agent-activities__list">
+            {activities.map((event) => {
+              const text = cleanText(event.text, 140) ?? event.text;
+              return (
+                <li key={event.id} className={`agent-activity tone-${event.tone}`}>
+                  <span className="agent-activity__dot" aria-hidden="true" />
+                  <p className="agent-activity__text">{text}</p>
+                  <RelativeTime at={event.at} className="agent-activity__time" />
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
 
       <footer className="agent-card__footer">
         <button
