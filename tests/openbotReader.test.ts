@@ -24,7 +24,10 @@ CREATE TABLE projection_agents (
 CREATE TABLE projection_threads (
   thread_id TEXT PRIMARY KEY,
   agent_id TEXT,
-  active_turn_id TEXT
+  title TEXT,
+  active_turn_id TEXT,
+  created_at TEXT,
+  updated_at TEXT
 );
 CREATE TABLE projection_provider_sessions (
   id TEXT PRIMARY KEY,
@@ -58,12 +61,17 @@ CREATE TABLE projection_deliveries (
 CREATE TABLE projection_thread_reads (
   thread_id TEXT,
   member_id TEXT,
-  through_message_id TEXT
+  through_message_id TEXT,
+  updated_at TEXT
 );
 CREATE TABLE projection_thread_messages (
   thread_id TEXT,
   message_id TEXT,
-  ordinal INTEGER
+  ordinal INTEGER,
+  author TEXT,
+  status TEXT,
+  item_type TEXT,
+  created_at TEXT
 );
 CREATE TABLE projection_agent_threads (
   thread_id TEXT PRIMARY KEY,
@@ -262,13 +270,171 @@ describe('readOpenBotAgents', () => {
       ['m3', 3],
       ['m4', 4],
     ] as const) {
-      db.prepare(`INSERT INTO projection_thread_messages (thread_id, message_id, ordinal) VALUES ('t1', ?, ?)`).run(messageId, ordinal);
+      db.prepare(
+        `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', ?, ?, 'assistant', 'final_answer')`,
+      ).run(messageId, ordinal);
     }
     const [agent] = read(db);
     expect(agent.unreadCount).toBe(2);
     expect(agent.phase).toBe('working');
     expect(agent.activity?.kind).toBe('unread');
     expect(agent.activity?.label).toBe('2 mensagens não lidas');
+  });
+
+  it('usa o cursor do membro usuário quando member_id difere do agentId (ex.: uuid real)', () => {
+    const db = makeDb();
+    const id = addAgent(db, { threadId: 't1' });
+    db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t1', ?, 'turn')`).run(id);
+    const userMember = '968688c4-e5cb-40d4-bf6d-c887a5297db9';
+    db.prepare(
+      `INSERT INTO projection_thread_reads (thread_id, member_id, through_message_id, updated_at) VALUES ('t1', ?, 'm2:assistant', ?)`,
+    ).run(userMember, ago(5000));
+    db.prepare(
+      `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', 'm1', 1, 'assistant', 'final_answer')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', 'm2:assistant', 2, 'assistant', 'final_answer')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', 'm3', 3, 'assistant', 'final_answer')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', 'm4:assistant', 4, 'assistant', 'visible')`,
+    ).run();
+    const [agent] = read(db);
+    expect(agent.unreadCount).toBe(2);
+    expect(agent.activity?.kind).toBe('unread');
+  });
+
+  it('prefere o cursor do agentId quando existem cursors do agente e do usuário', () => {
+    const db = makeDb();
+    const id = addAgent(db, { threadId: 't1' });
+    db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t1', ?, 'turn')`).run(id);
+    db.prepare(
+      `INSERT INTO projection_thread_reads (thread_id, member_id, through_message_id, updated_at) VALUES ('t1', ?, 'm1', ?)`,
+    ).run('968688c4-e5cb-40d4-bf6d-c887a5297db9', ago(1000));
+    db.prepare(
+      `INSERT INTO projection_thread_reads (thread_id, member_id, through_message_id, updated_at) VALUES ('t1', ?, 'm3', ?)`,
+    ).run(id, ago(2000));
+    for (const [messageId, ordinal] of [
+      ['m1', 1],
+      ['m2', 2],
+      ['m3', 3],
+      ['m4', 4],
+    ] as const) {
+      db.prepare(
+        `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', ?, ?, 'assistant', 'final_answer')`,
+      ).run(messageId, ordinal);
+    }
+    // Cursor do agente (m3) vence o do usuário (m1): resta só m4.
+    expect(read(db)[0].unreadCount).toBe(1);
+  });
+
+  it('ignora tipos internos e mensagens que não são do agente/assistant', () => {
+    const db = makeDb();
+    const id = addAgent(db, { threadId: 't1' });
+    db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t1', ?, 'turn')`).run(id);
+    db.prepare(
+      `INSERT INTO projection_thread_reads (thread_id, member_id, through_message_id, updated_at) VALUES ('t1', 'user-member', 'm1', ?)`,
+    ).run(ago(1000));
+    const rows: Array<[string, number, string | null, string | null]> = [
+      ['m1', 1, 'assistant', 'final_answer'],
+      ['m2', 2, 'assistant', 'thought'],
+      ['m3', 3, 'assistant', 'commentary'],
+      ['m4', 4, 'assistant', 'plan'],
+      ['m5', 5, 'system', 'final_answer'],
+      ['m6', 6, 'user', 'visible'],
+      ['m7', 7, 'assistant', 'tool'],
+      ['m8', 8, 'assistant', 'tool_result'],
+      ['m9', 9, 'assistant', 'routine_quiet_answer'],
+      ['m10', 10, 'assistant', 'skill-event:foo'],
+      ['m11', 11, 'assistant', null],
+      ['m12', 12, 'assistant', 'final_answer'],
+      ['m13', 13, 'assistant', 'visible'],
+    ];
+    for (const [messageId, ordinal, author, itemType] of rows) {
+      db.prepare(
+        `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES ('t1', ?, ?, ?, ?)`,
+      ).run(messageId, ordinal, author, itemType);
+    }
+    const [agent] = read(db);
+    // Visíveis após o cursor: m11 (item_type nulo), m12 (final_answer), m13 (visible).
+    expect(agent.unreadCount).toBe(3);
+    expect(agent.activity?.label).toBe('3 mensagens não lidas');
+  });
+
+  it('sem linha de leitura para a thread conta 0 não lidas; linha com cursor nulo conta todas as visíveis', () => {
+    const db = makeDb();
+    const noCursorId = addAgent(db, { id: 'no-cursor', threadId: 't-nc', sort: 0 });
+    const nullCursorId = addAgent(db, { id: 'null-cursor', threadId: 't-null', sort: 1 });
+    db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t-nc', ?, NULL)`).run(noCursorId);
+    db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t-null', ?, NULL)`).run(nullCursorId);
+
+    for (const threadId of ['t-nc', 't-null']) {
+      for (const ordinal of [1, 2]) {
+        db.prepare(
+          `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type) VALUES (?, ?, ?, 'assistant', 'final_answer')`,
+        ).run(threadId, `m${ordinal}`, ordinal);
+      }
+    }
+    db.prepare(
+      `INSERT INTO projection_thread_reads (thread_id, member_id, through_message_id, updated_at) VALUES ('t-null', 'user-member', NULL, ?)`,
+    ).run(ago(1000));
+
+    const byId = new Map(read(db).map((agent) => [agent.id, agent]));
+    expect(byId.get(`agent-${noCursorId}`)?.unreadCount).toBe(0);
+    expect(byId.get(`agent-${noCursorId}`)?.activity).toBeNull();
+    expect(byId.get(`agent-${nullCursorId}`)?.unreadCount).toBe(2);
+  });
+
+  it('preenche threadTitle, lastActivityAt, sessionState e workspaceName sem expor caminho', () => {
+    const db = makeDb();
+    const id = addAgent(db, {
+      threadId: 't1',
+      json: {
+        name: 'Ana',
+        title: 'Pesquisa',
+        provider: 'codex',
+        model: 'gpt-6',
+        workspacePath: '/tmp/agents/openbot-workflow-builder',
+      },
+    });
+    db.prepare(
+      `INSERT INTO projection_threads (thread_id, agent_id, title, active_turn_id) VALUES ('t1', ?, ?, NULL)`,
+    ).run(id, '  Plano\tda thread\u0000  ');
+    db.prepare(
+      `INSERT INTO projection_provider_sessions (id, thread_id, state, updated_at, last_event_sequence) VALUES ('s1', 't1', 'active', ?, 1)`,
+    ).run(ago(60_000));
+    db.prepare(`INSERT INTO agent_usage_activity (agent_id, occurred_at) VALUES (?, ?)`).run(id, ago(30_000));
+    db.prepare(`INSERT INTO projection_deliveries (recipient_agent_id, status, created_at) VALUES (?, 'completed', ?)`).run(
+      id,
+      ago(10_000),
+    );
+    db.prepare(
+      `INSERT INTO projection_thread_messages (thread_id, message_id, ordinal, author, item_type, created_at) VALUES ('t1', 'm1', 1, 'assistant', 'final_answer', ?)`,
+    ).run(ago(5_000));
+    db.prepare(
+      `INSERT INTO projection_agent_threads (thread_id, agent_id, title, updated_at, archived_at) VALUES ('at1', ?, 'Tarefa', ?, NULL)`,
+    ).run(id, ago(20_000));
+
+    const [agent] = read(db);
+    expect(agent.threadTitle).toBe('Plano da thread');
+    expect(agent.sessionState).toBe('active');
+    expect(agent.lastActivityAt).toBe(ago(5_000));
+    expect(agent.workspaceName).toBe('openbot-workflow-builder');
+    expect(agent.workspaceName).not.toContain('/');
+    expect(JSON.stringify(agent)).not.toContain('/tmp/agents');
+  });
+
+  it('threadTitle cai no currentTask quando a thread não tem título', () => {
+    const db = makeDb();
+    const id = addAgent(db, { threadId: 't1' });
+    db.prepare(`INSERT INTO projection_threads (thread_id, agent_id, active_turn_id) VALUES ('t1', ?, NULL)`).run(id);
+    db.prepare(
+      `INSERT INTO projection_agent_threads (thread_id, agent_id, title, updated_at, archived_at) VALUES ('at1', ?, 'Tarefa fallback', ?, NULL)`,
+    ).run(id, ago(10_000));
+    const [agent] = read(db);
+    expect(agent.threadTitle).toBe('Tarefa fallback');
   });
 
   it('ignora uma linha corrompida sem perder as demais', () => {

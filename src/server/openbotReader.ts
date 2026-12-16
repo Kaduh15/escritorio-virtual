@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ActivityKind, AgentActivity, AgentSnapshot, OfficePhase } from '../shared/types';
 import { cleanText } from '../domain/behavior';
-import { measureWorkspaceFootprint } from './workspace';
+import { measureWorkspaceFootprint, sanitizeWorkspaceName } from './workspace';
 
 /**
  * Leitor do banco local do OpenBot (SQLite).
@@ -140,7 +140,7 @@ export function derivePhase(input: PhaseEvidence): OpenBotPhase {
 
 export interface ReadOptions {
   now?: number;
-  /** Injetável em testes; por padrão mede o workspace em ~/OpenBot/Agents. */
+  /** Injetável em testes; por padrão mede o workspace em OPENBOT_AGENTS_DIR (ou ~/OpenBot/Agents). */
   measureWorkspace?: (path: string | null | undefined) => number | null;
 }
 
@@ -158,10 +158,79 @@ interface OptionalStatements {
   recentActivity: Statement | null;
   activeTurn: Statement | null;
   delivery: Statement | null;
-  read: Statement | null;
+  readExact: Statement | null;
+  readFallback: Statement | null;
   cursorOrdinal: Statement | null;
   threadMessages: Statement | null;
+  lastMessageAt: Statement | null;
+  threadTitle: Statement | null;
   task: Statement | null;
+}
+
+/**
+ * Tipos internos/de marker em `projection_thread_messages.item_type` que não
+ * representam uma resposta visível do agente ao usuário. Inclui os tipos
+ * excluídos pelo próprio OpenBot (`READ_EXCLUDED_ITEM_TYPES`/prefixos) e
+ * variantes internas observadas (thought/commentary/system/tool).
+ * Mensagens com `item_type` nulo/vazio ou `final_answer`/`visible` contam.
+ */
+const INTERNAL_ITEM_TYPES = new Set([
+  'thought',
+  'thinking',
+  'reasoning',
+  'commentary',
+  'system',
+  'tool',
+  'tool_call',
+  'tool_call_output',
+  'tool_result',
+  'tool-call',
+  'tool-result',
+  'plan',
+  'subagents',
+  'memory-changes',
+  'instructions-change',
+  'plan-continuation',
+  'no-answer-notice',
+  'turn-failure-notice',
+  'routine_quiet_answer',
+  'agent_attachment',
+  'agent-exchange',
+  'context-reset',
+  'agent_welcome',
+  'channel_resume',
+]);
+
+const INTERNAL_ITEM_TYPE_PREFIXES = [
+  'visual-reply:',
+  'skill-event:',
+  'routine-event:',
+  'routine-run-event:',
+  'hosted-site-event:',
+  'marketplace-suggestion:',
+  'setting-link:',
+  'google-apps-stop:',
+  'dashboard-page:',
+  'model-switch:',
+  'sign-in-failure:',
+  'channel-routing-event:',
+  'skill-suggestion:',
+];
+
+/**
+ * Uma mensagem conta como não lida se for uma resposta visível do agente
+ * (`author` assistant/agent; quando a coluna não existe, aceita qualquer
+ * autor) e não for um tipo interno.
+ */
+export function isVisibleUnreadMessage(row: Record<string, unknown>): boolean {
+  const author = typeof row.author === 'string' ? row.author.trim().toLowerCase() : '';
+  if (author && author !== 'assistant' && author !== 'agent') return false;
+  const itemType = typeof row.item_type === 'string' ? row.item_type.trim().toLowerCase() : '';
+  if (itemType) {
+    if (INTERNAL_ITEM_TYPES.has(itemType)) return false;
+    if (INTERNAL_ITEM_TYPE_PREFIXES.some((prefix) => itemType.startsWith(prefix))) return false;
+  }
+  return true;
 }
 
 function prepareOptional(db: DatabaseSync): OptionalStatements {
@@ -178,6 +247,11 @@ function prepareOptional(db: DatabaseSync): OptionalStatements {
   const agentThreads = table('projection_agent_threads');
 
   const sessionsOrder = hasAll(sessions, ['last_event_sequence']) ? 's.last_event_sequence DESC' : 's.updated_at DESC';
+  const messageFields = ['ordinal'];
+  if (hasAll(messages, ['ordinal']) && messages.has('message_id')) messageFields.push('message_id');
+  if (hasAll(messages, ['ordinal']) && messages.has('author')) messageFields.push('author');
+  if (hasAll(messages, ['ordinal']) && messages.has('item_type')) messageFields.push('item_type');
+  const readOrder = hasAll(reads, ['updated_at']) ? 'ORDER BY updated_at DESC' : '';
 
   return {
     usage:
@@ -235,11 +309,19 @@ function prepareOptional(db: DatabaseSync): OptionalStatements {
               WHERE recipient_agent_id = ? AND status = 'completed'`,
           )
         : null,
-    read:
+    readExact:
       hasAll(reads, ['thread_id', 'member_id', 'through_message_id'])
         ? tryPrepare(
             db,
             `SELECT through_message_id FROM projection_thread_reads WHERE thread_id = ? AND member_id = ?`,
+          )
+        : null,
+    readFallback:
+      hasAll(reads, ['thread_id', 'member_id', 'through_message_id'])
+        ? tryPrepare(
+            db,
+            `SELECT through_message_id FROM projection_thread_reads
+              WHERE thread_id = ? AND member_id != ? ${readOrder} LIMIT 1`,
           )
         : null,
     cursorOrdinal:
@@ -251,7 +333,15 @@ function prepareOptional(db: DatabaseSync): OptionalStatements {
         : null,
     threadMessages:
       hasAll(messages, ['thread_id', 'ordinal'])
-        ? tryPrepare(db, `SELECT ordinal FROM projection_thread_messages WHERE thread_id = ?`)
+        ? tryPrepare(db, `SELECT ${messageFields.join(', ')} FROM projection_thread_messages WHERE thread_id = ?`)
+        : null,
+    lastMessageAt:
+      hasAll(messages, ['thread_id', 'created_at'])
+        ? tryPrepare(db, `SELECT MAX(created_at) AS at FROM projection_thread_messages WHERE thread_id = ?`)
+        : null,
+    threadTitle:
+      hasAll(threads, ['thread_id', 'title'])
+        ? tryPrepare(db, `SELECT title FROM projection_threads WHERE thread_id = ?`)
         : null,
     task:
       hasAll(agentThreads, ['agent_id', 'title', 'updated_at'])
@@ -287,6 +377,60 @@ function hashHue(value: string): number {
 
 function sanitizeSeed(raw: unknown, fallback: string): string {
   return typeof raw === 'string' && /^[a-z0-9:_-]{1,128}$/i.test(raw) ? raw : fallback;
+}
+
+function lookupCursorOrdinal(stmt: Statement, threadId: string, through: string): number | null {
+  const candidates = [through];
+  const stripped = through.replace(/:(assistant|user)$/i, '');
+  if (stripped && stripped !== through) candidates.push(stripped);
+  if (!through.toLowerCase().endsWith(':assistant')) candidates.push(`${through}:assistant`);
+  for (const candidate of candidates) {
+    const row = stmt.get(threadId, candidate) as Row | undefined;
+    if (typeof row?.ordinal === 'number' && Number.isFinite(row.ordinal)) return row.ordinal;
+  }
+  return null;
+}
+
+/**
+ * Contagem de não lidas por thread.
+ *
+ * Regra adotada (alinhada ao OpenBot):
+ * - Prefere o cursor em `projection_thread_reads` cujo `member_id` é o próprio
+ *   agentId; se não existir, usa o cursor da thread para o membro usuário
+ *   (outro `member_id`, o mais recente por `updated_at`).
+ * - Sem linha de leitura para a thread, considera 0 não lidas (o OpenBot
+ *   inicializa o cursor na mensagem mais recente).
+ * - Linha presente com `through_message_id` nulo (thread marcada como não
+ *   lida) conta todas as respostas visíveis do agente.
+ * - Com cursor, compara `ordinal` das mensagens (`>` ao ordinal do cursor).
+ *   `through_message_id` pode ter sufixo `:assistant`/`:user`; tenta o id
+ *   exato e variantes com/sem sufixo. Cursor apontando para mensagem ausente
+ *   equivale a 0 (o OpenBot reposiciona no fim).
+ * - Só contam respostas visíveis do agente/assistant; tipos internos
+ *   (thought/commentary/system/tool/plan etc.) são ignorados.
+ */
+function countUnread(stmt: OptionalStatements, threadId: string, agentId: string): number {
+  if (!stmt.readExact && !stmt.readFallback) return 0;
+  let row = stmt.readExact?.get(threadId, agentId) as Row | undefined;
+  if (!row && stmt.readFallback) row = stmt.readFallback.get(threadId, agentId) as Row | undefined;
+  if (!row) return 0;
+
+  const through = typeof row.through_message_id === 'string' && row.through_message_id ? row.through_message_id : null;
+  let cursorOrdinal: number | null = null;
+  if (through) {
+    if (!stmt.cursorOrdinal || !stmt.threadMessages) return 0;
+    cursorOrdinal = lookupCursorOrdinal(stmt.cursorOrdinal, threadId, through);
+    if (cursorOrdinal === null) return 0;
+  }
+  if (!stmt.threadMessages) return 0;
+
+  const messages = stmt.threadMessages.all(threadId) as Row[];
+  return messages.filter(
+    (message) =>
+      typeof message.ordinal === 'number' &&
+      (cursorOrdinal === null || message.ordinal > cursorOrdinal) &&
+      isVisibleUnreadMessage(message),
+  ).length;
 }
 
 /**
@@ -329,6 +473,9 @@ export function readOpenBotAgents(
     let activeTurns = 0;
     let unreadCount = 0;
     let taskTitle: string | null = null;
+    let lastMessageAt: number | null = null;
+    let rawThreadTitle: unknown = null;
+    let sessionState: string | null = null;
 
     try {
       if (stmt.usage) usageAt = parseTime((stmt.usage.get(agentId) as Row | undefined)?.at);
@@ -338,17 +485,15 @@ export function readOpenBotAgents(
       if (stmt.recentActivity) recentTurnAt = parseTime((stmt.recentActivity.get(agentId) as Row | undefined)?.at);
       if (stmt.delivery) deliveryAt = parseTime((stmt.delivery.get(agentId) as Row | undefined)?.at);
       if (stmt.activeTurn) activeTurns = num(stmt.activeTurn.get(agentId) as Row | undefined, 'n');
+      sessionState = str(session?.state, 40);
 
-      if (threadId && stmt.read && stmt.cursorOrdinal && stmt.threadMessages) {
-        const cursor = stmt.read.get(threadId, agentId) as Row | undefined;
-        const through = typeof cursor?.through_message_id === 'string' ? cursor.through_message_id : null;
-        if (through) {
-          const ordinalRow = stmt.cursorOrdinal.get(threadId, through) as Row | undefined;
-          const cursorOrdinal = typeof ordinalRow?.ordinal === 'number' ? ordinalRow.ordinal : null;
-          if (cursorOrdinal !== null) {
-            const all = stmt.threadMessages.all(threadId) as Row[];
-            unreadCount = all.filter((m) => typeof m.ordinal === 'number' && m.ordinal > cursorOrdinal).length;
-          }
+      if (threadId) {
+        unreadCount = countUnread(stmt, threadId, agentId);
+        if (stmt.lastMessageAt) {
+          lastMessageAt = parseTime((stmt.lastMessageAt.get(threadId) as Row | undefined)?.at);
+        }
+        if (stmt.threadTitle) {
+          rawThreadTitle = (stmt.threadTitle.get(threadId) as Row | undefined)?.title ?? null;
         }
       }
 
@@ -359,6 +504,14 @@ export function readOpenBotAgents(
     } catch {
       // Uma consulta opcional que falhou não invalida o agente inteiro.
     }
+    const threadTitle = str(rawThreadTitle, 140) ?? taskTitle;
+    const lastActivityCandidates = [usageAt, recentTurnAt, deliveryAt, lastMessageAt].filter(
+      (value): value is number => value !== null && Number.isFinite(value),
+    );
+    const lastActivityAt =
+      lastActivityCandidates.length > 0
+        ? new Date(Math.max(...lastActivityCandidates)).toISOString()
+        : null;
 
     const isRecent = (at: number | null, windowMs: number) => at !== null && now - at >= 0 && now - at < windowMs;
     const sessionUpdatedAt = parseTime(session?.updated_at);
@@ -424,12 +577,14 @@ export function readOpenBotAgents(
           ? Number(hueRaw) % 360
           : hashHue(agentId);
 
+    const workspacePath = typeof json.workspacePath === 'string' ? json.workspacePath : null;
     let workspaceBytes: number | null = null;
     try {
-      workspaceBytes = measure(typeof json.workspacePath === 'string' ? json.workspacePath : null);
+      workspaceBytes = measure(workspacePath);
     } catch {
       workspaceBytes = null;
     }
+    const workspaceName = sanitizeWorkspaceName(workspacePath);
 
     // O fallback também precisa respeitar o formato seguro de semente.
     const seedFallbackId = agentId.replace(/[^a-z0-9_-]/gi, '').slice(0, 80) || 'agent';
@@ -448,6 +603,10 @@ export function readOpenBotAgents(
       provider: str(json.provider, 40),
       model: str(json.model, 80),
       updatedAt: new Date(now).toISOString(),
+      workspaceName,
+      threadTitle,
+      lastActivityAt,
+      sessionState,
     });
   }
 

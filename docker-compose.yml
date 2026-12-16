@@ -3,6 +3,8 @@
 # Variáveis (arquivo .env ao lado ou exportadas no shell):
 #   OPENBOT_DATA_DIR  diretório que contém o openbot.db do OpenBot nesta VPS
 #                     (padrão: /var/lib/openbot/.config/OpenBot, instalação hosted)
+#   OPENBOT_AGENTS_HOST_DIR  diretório de workspaces dos agentes nesta VPS
+#                     (padrão: /var/lib/openbot/OpenBot/Agents), montado somente leitura
 #   OFFICE_PORT       porta publicada SÓ em 127.0.0.1 no host (padrão: 4173)
 #   OFFICE_SOURCE     fonte padrão ao abrir: openbot (padrão) ou demo
 #   OPENBOT_POLL_MS   intervalo de leitura do banco em ms (padrão: 1000)
@@ -22,12 +24,16 @@ services:
       HOST: 0.0.0.0
       OFFICE_SOURCE: ${OFFICE_SOURCE:-openbot}
       OPENBOT_DB_PATH: /openbot/openbot.db
+      OPENBOT_AGENTS_DIR: /openbot/Agents
       OPENBOT_POLL_MS: ${OPENBOT_POLL_MS:-1000}
       OFFICE_CONFIG_DIR: /config
     volumes:
       # Monta o DIRETÓRIO do banco (não só o arquivo) por causa do WAL/-shm.
       # O app sempre abre o SQLite com readOnly: true, então nunca escreve no banco.
       - "${OPENBOT_DATA_DIR:-/var/lib/openbot/.config/OpenBot}:/openbot"
+      # Workspaces dos agentes: montados SOMENTE LEITURA para medir o tamanho
+      # em disco sem nunca escrever no host.
+      - "${OPENBOT_AGENTS_HOST_DIR:-/var/lib/openbot/OpenBot/Agents}:/openbot/Agents:ro"
       # Volume gravável para office-config.json (o rootfs do container é read_only).
       - escritorio-config:/config
     # O container roda como root apenas para conseguir ler o openbot.db (modo 600,
