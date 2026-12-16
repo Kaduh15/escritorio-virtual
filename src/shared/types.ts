@@ -44,6 +44,14 @@ export interface AgentSnapshot {
   model: string | null;
   /** Quando a fonte observou este estado pela primeira vez. */
   updatedAt: string;
+  /** Nome legível do workspace (sem caminho absoluto), quando disponível. */
+  workspaceName?: string | null;
+  /** Título da thread principal do agente, quando disponível. */
+  threadTitle?: string | null;
+  /** Última atividade observada (ISO), quando disponível. */
+  lastActivityAt?: string | null;
+  /** Estado da sessão do provedor (ex.: active), quando disponível. */
+  sessionState?: string | null;
 }
 
 export type OfficeEventType =
