@@ -6,6 +6,8 @@
  */
 import type { BubbleKind } from '../../domain/behavior';
 import type { AgentSnapshot } from '../../shared/types';
+import type { PlantStyle, SofaColor } from '../../shared/officeConfig';
+import { getSofaPalette, type FurnitureOptions } from './visualConfig';
 import {
   DESKS,
   GLASS_PANELS,
@@ -544,39 +546,37 @@ function buildMeetingChairSprite(facing: Facing): BuiltSprite {
 
 /* ------------------------------ Lounge ---------------------------- */
 
-function buildSofaSprite(): BuiltSprite {
+function buildSofaSprite(sofaColor: SofaColor = 'teal'): BuiltSprite {
+  const pal = getSofaPalette(sofaColor);
   return buildIsoSprite({ gx0: -0.15, gy0: -0.15, gx1: 3.15, gy1: 1.15, zMin: 0, zMax: 19, pad: 2 }, (g) => {
     const { pen } = g;
     g.groundShadow(1.5, 0.55, 1.75, 0.7, 'rgba(10,15,30,0.28)');
-    const teal = { top: '#4f9198', left: '#3c7a81', right: '#306269' };
-    const tealLight = { top: '#63a8ad', left: '#4a8a91', right: '#3b7279' };
-    const tealDark = { top: '#457f86', left: '#356d74', right: '#2a5a61' };
     // Base.
-    g.box(0.05, 0.05, 2.9, 0.93, 1, 6, tealDark, { outline: OUT });
+    g.box(0.05, 0.05, 2.9, 0.93, 1, 6, pal.dark, { outline: OUT });
     // Encosto.
-    g.box(0.08, 0.02, 2.84, 0.28, 6, 17.5, teal, { outline: OUT, highlight: '#86c3c7' });
+    g.box(0.08, 0.02, 2.84, 0.28, 6, 17.5, pal.main, { outline: OUT, highlight: pal.backHighlight });
     // Almofadas do encosto (3).
     for (let i = 0; i < 3; i += 1) {
       const gx = 0.22 + i * 0.9;
-      g.faceGy(gx, 0.3, 0.72, 8.8, 15.8, '#4a8c93');
+      g.faceGy(gx, 0.3, 0.72, 8.8, 15.8, pal.backCushionFace);
       const a = g.xy(gx, 0.3, 15.8);
       const b = g.xy(gx + 0.72, 0.3, 15.8);
-      pen.line(a[0], a[1], b[0], b[1], withAlpha('#9bd2d5', 0.5));
+      pen.line(a[0], a[1], b[0], b[1], pal.backCushionLine);
       const c0 = g.xy(gx, 0.3, 8.8);
       const c1 = g.xy(gx + 0.72, 0.3, 8.8);
-      pen.line(c0[0], c0[1], c1[0], c1[1], 'rgba(20,50,55,0.4)');
+      pen.line(c0[0], c0[1], c1[0], c1[1], pal.backCushionShade);
     }
     // Assentos (3 almofadas).
     for (let i = 0; i < 3; i += 1) {
       const gx = 0.3 + i * 0.815;
-      g.box(gx, 0.3, 0.78, 0.66, 6, 8.6, { top: i === 1 ? '#63a8ad' : '#599ba1', left: '#44838a', right: '#387077' }, { outline: OUT, highlight: '#8ec9cd' });
+      g.box(gx, 0.3, 0.78, 0.66, 6, 8.6, { top: i === 1 ? pal.seatTopAlt : pal.seatTop, left: pal.seatLeft, right: pal.seatRight }, { outline: OUT, highlight: pal.seatHighlight });
       const a = g.xy(gx + 0.04, 0.94, 7.2);
       const b = g.xy(gx + 0.74, 0.94, 7.2);
-      pen.line(a[0], a[1], b[0], b[1], 'rgba(20,55,60,0.42)');
+      pen.line(a[0], a[1], b[0], b[1], pal.seatCrease);
     }
     // Braços.
-    g.box(0.01, 0.06, 0.26, 0.93, 6, 13.2, tealLight, { outline: OUT, highlight: '#9ad3d6' });
-    g.box(2.73, 0.06, 0.26, 0.93, 6, 13.2, tealLight, { outline: OUT, highlight: '#9ad3d6' });
+    g.box(0.01, 0.06, 0.26, 0.93, 6, 13.2, pal.light, { outline: OUT, highlight: pal.armHighlight });
+    g.box(2.73, 0.06, 0.26, 0.93, 6, 13.2, pal.light, { outline: OUT, highlight: pal.armHighlight });
     // Almofadas decorativas.
     g.box(0.36, 0.34, 0.32, 0.2, 8.6, 12.2, { top: '#f0c15f', left: '#d99f3e', right: '#b9832e' }, { outline: OUT });
     g.box(2.28, 0.34, 0.32, 0.2, 8.6, 12.0, { top: '#f3ead9', left: '#d9cdb8', right: '#b9ad98' }, { outline: OUT });
@@ -2293,7 +2293,14 @@ export interface FurniturePiece {
   bias?: number;
 }
 
-export function buildFurnitureSet(): FurniturePiece[] {
+export function buildFurnitureSet(options: Partial<FurnitureOptions> = {}): FurniturePiece[] {
+  const sofaColor: SofaColor = options.sofaColor ?? 'teal';
+  const plants: PlantStyle = options.plants ?? 'lush';
+  const showFloorLamp = options.floorLamp ?? true;
+  const showBookshelves = options.bookshelves ?? true;
+  const showWaterCooler = options.waterCooler ?? true;
+  const showFridge = options.fridge ?? true;
+
   const pieces: FurniturePiece[] = [];
   const add = (id: string, sprite: BuiltSprite, gx: number, gy: number, depth: number, bias?: number) => {
     const p = project(gx, gy);
@@ -2313,26 +2320,36 @@ export function buildFurnitureSet(): FurniturePiece[] {
     add(`meeting-chair-${i}`, buildMeetingChairSprite(facing), spot.seat.gx, spot.seat.gy, depth);
   });
   // Lounge.
-  add('sofa', buildSofaSprite(), 2, 14, 18.0);
+  add('sofa', buildSofaSprite(sofaColor), 2, 14, 18.0);
   add('armchair', buildLoungeArmchairSprite(), 8, 15, 8.5 + 15.5);
   add('coffee-table', buildCoffeeTableSprite(), 4, 17, 22.5);
-  add('lounge-bookshelf', buildLoungeBookshelfSprite(), 1, 17, 19.5);
-  add('plant-lounge-a', buildBigPlantSprite('lounge-plant-a', 0, 'terracotta'), 1, 13, 15.0);
-  add('plant-lounge-b', buildBigPlantSprite('lounge-plant-b', 1, 'white'), 9, 13, 23.0);
-  add('floor-lamp', buildFloorLampSprite(), 9.5, 18.95, 28.4);
+  if (showBookshelves) add('lounge-bookshelf', buildLoungeBookshelfSprite(), 1, 17, 19.5);
+  if (plants !== 'none') {
+    add('plant-lounge-a', buildBigPlantSprite('lounge-plant-a', 0, 'terracotta'), 1, 13, 15.0);
+  }
+  if (plants === 'lush') {
+    add('plant-lounge-b', buildBigPlantSprite('lounge-plant-b', 1, 'white'), 9, 13, 23.0);
+  }
+  if (showFloorLamp) add('floor-lamp', buildFloorLampSprite(), 9.5, 18.95, 28.4);
   // Copa.
   add('cafe-counter', buildCafeCounterSprite(), 13, 14, 28.6);
-  add('fridge', buildFridgeSprite(), 17, 14, 32.0);
+  if (showFridge) add('fridge', buildFridgeSprite(), 17, 14, 32.0);
   // Recepção.
   add('reception-bench', buildReceptionBenchSprite(), 21, 17, 40.0);
-  add('reception-shelf', buildReceptionShelfSprite(), 26, 13, 41.0);
-  add('plant-reception-a', buildBigPlantSprite('reception-plant-a', 2, 'white'), 20, 11, 32.0);
-  add('plant-reception-b', buildBigPlantSprite('reception-plant-b', 0, 'terracotta'), 25, 18, 44.0);
-  add('water-cooler', buildWaterCoolerSprite(), 20, 18, 39.0);
+  if (showBookshelves) add('reception-shelf', buildReceptionShelfSprite(), 26, 13, 41.0);
+  if (plants !== 'none') {
+    add('plant-reception-a', buildBigPlantSprite('reception-plant-a', 2, 'white'), 20, 11, 32.0);
+  }
+  if (plants === 'lush') {
+    add('plant-reception-b', buildBigPlantSprite('reception-plant-b', 0, 'terracotta'), 25, 18, 44.0);
+  }
+  if (showWaterCooler) add('water-cooler', buildWaterCoolerSprite(), 20, 18, 39.0);
   add('entry-mat', buildEntryMatSprite(), 24.35, 18.95, 43.5);
   // Cantos do corredor.
-  add('plant-corner-a', buildCorridorPlantSmall('corner-plant-a'), 27.05, 0.05, 27.1);
-  add('plant-corner-b', buildCorridorPlantSmall('corner-plant-b'), 0.02, 19.02, 19.1);
+  if (plants === 'lush') {
+    add('plant-corner-a', buildCorridorPlantSmall('corner-plant-a'), 27.05, 0.05, 27.1);
+    add('plant-corner-b', buildCorridorPlantSmall('corner-plant-b'), 0.02, 19.02, 19.1);
+  }
 
   return pieces;
 }

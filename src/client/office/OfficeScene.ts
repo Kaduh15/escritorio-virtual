@@ -45,6 +45,17 @@ import {
 } from './sprites';
 import { PixelPen, createCanvas, hashString, textureFromCanvas } from './pixel';
 import { buildBackdrop, buildLabelLayer } from './backdrop';
+import { createDefaultOfficeConfig, type OfficeConfig } from '../../shared/officeConfig';
+import {
+  agentHueKey,
+  backdropKey,
+  furnitureKey,
+  furnitureOptionsFromConfig,
+  getThemePalette,
+  labelKey,
+  resolveAgentHue,
+  resolveAgentName,
+} from './visualConfig';
 
 /* ------------------------------------------------------------------ */
 /* Constantes                                                          */
@@ -89,6 +100,7 @@ interface AgentEntity {
   id: string;
   data: AgentSnapshot;
   behavior: Behavior;
+  appliedHue: number;
   spec: AvatarSpec;
   sheet: AvatarSheet;
   root: Container;
@@ -250,10 +262,20 @@ export class OfficeScene {
   private vw = 1;
   private vh = 1;
 
+  // Configuração visual atual e chaves para reconstrução seletiva.
+  private config: OfficeConfig = createDefaultOfficeConfig();
+  private appliedBackdropKey = '';
+  private appliedLabelKey = '';
+  private appliedFurnitureKey = '';
+  private appliedHueKey = '';
+
   // Texturas compartilhadas.
   private backdropTexture: Texture | null = null;
   private labelTexture: Texture | null = null;
+  private backdropSprite: Sprite | null = null;
+  private labelSprite: Sprite | null = null;
   private furniture: FurniturePiece[] = [];
+  private furnitureSprites: Sprite[] = [];
   private glass: GlassPiece[] = [];
   private monitors: MonitorTextures | null = null;
   private bubbles: BubbleTextures | null = null;
@@ -376,9 +398,6 @@ export class OfficeScene {
   }
 
   private buildStage(app: Application): void {
-    // Backdrop.
-    const backdropCanvas = buildBackdrop();
-    this.backdropTexture = textureFromCanvas(backdropCanvas);
     const view = new Container();
     const world = new Container();
     world.sortableChildren = true;
@@ -387,26 +406,36 @@ export class OfficeScene {
     this.view = view;
     this.world = world;
 
+    // Backdrop.
+    this.backdropTexture = textureFromCanvas(buildBackdrop(this.config));
+    this.appliedBackdropKey = backdropKey(this.config);
     const backdrop = new Sprite(this.backdropTexture);
     backdrop.position.set(0, 0);
     backdrop.zIndex = -1_000_000;
     world.addChild(backdrop);
+    this.backdropSprite = backdrop;
 
     // Letreiros das salas: camada estática sempre acima de móveis/vidro.
-    this.labelTexture = textureFromCanvas(buildLabelLayer());
+    this.labelTexture = textureFromCanvas(buildLabelLayer(this.config));
+    this.appliedLabelKey = labelKey(this.config);
     const labels = new Sprite(this.labelTexture);
     labels.position.set(0, 0);
     labels.zIndex = depthZ(46);
     world.addChild(labels);
+    this.labelSprite = labels;
 
-    // Móveis.
-    this.furniture = buildFurnitureSet();
+    // Móveis (tinta e peças conforme tema/decoração).
+    this.furniture = buildFurnitureSet(furnitureOptionsFromConfig(this.config));
+    this.appliedFurnitureKey = furnitureKey(this.config);
+    const tint = getThemePalette(this.config.appearance.theme).tint;
     for (const piece of this.furniture) {
       const sprite = new Sprite(piece.sprite.texture);
       sprite.anchor.set(piece.sprite.anchorX / piece.sprite.canvas.width, piece.sprite.anchorY / piece.sprite.canvas.height);
       sprite.position.set(piece.x, piece.y);
       sprite.zIndex = depthZ(piece.depth + (piece.bias ?? 0));
+      sprite.tint = tint;
       world.addChild(sprite);
+      this.furnitureSprites.push(sprite);
     }
 
     // Painéis de vidro.
@@ -439,9 +468,93 @@ export class OfficeScene {
     this.bubbles = buildBubbleTextures();
     this.shadowTex = buildShadowTexture().texture;
     this.ringTex = buildRingTexture();
+    this.appliedHueKey = agentHueKey(this.config);
+  }
+
+  /* ------------------ Reconstrução seletiva ---------------------- */
+
+  private rebuildBackdrop(): void {
+    if (!this.world || !this.backdropSprite) return;
+    const nextTexture = textureFromCanvas(buildBackdrop(this.config));
+    const oldTexture = this.backdropTexture;
+    this.backdropSprite.texture = nextTexture;
+    this.backdropTexture = nextTexture;
+    this.appliedBackdropKey = backdropKey(this.config);
+    if (oldTexture) {
+      try {
+        oldTexture.destroy(true);
+      } catch {
+        // ignora
+      }
+    }
+  }
+
+  private rebuildLabels(): void {
+    if (!this.world || !this.labelSprite) return;
+    const nextTexture = textureFromCanvas(buildLabelLayer(this.config));
+    const oldTexture = this.labelTexture;
+    this.labelSprite.texture = nextTexture;
+    this.labelTexture = nextTexture;
+    this.appliedLabelKey = labelKey(this.config);
+    if (oldTexture) {
+      try {
+        oldTexture.destroy(true);
+      } catch {
+        // ignora
+      }
+    }
+  }
+
+  private rebuildFurniture(): void {
+    if (!this.world) return;
+    for (const sprite of this.furnitureSprites) {
+      this.world.removeChild(sprite);
+      try {
+        sprite.destroy({ children: true });
+      } catch {
+        // ignora
+      }
+    }
+    this.furnitureSprites = [];
+    for (const piece of this.furniture) {
+      try {
+        piece.sprite.texture.destroy(true);
+      } catch {
+        // ignora
+      }
+    }
+    this.furniture = buildFurnitureSet(furnitureOptionsFromConfig(this.config));
+    this.appliedFurnitureKey = furnitureKey(this.config);
+    const tint = getThemePalette(this.config.appearance.theme).tint;
+    for (const piece of this.furniture) {
+      const sprite = new Sprite(piece.sprite.texture);
+      sprite.anchor.set(piece.sprite.anchorX / piece.sprite.canvas.width, piece.sprite.anchorY / piece.sprite.canvas.height);
+      sprite.position.set(piece.x, piece.y);
+      sprite.zIndex = depthZ(piece.depth + (piece.bias ?? 0));
+      sprite.tint = tint;
+      this.world.addChild(sprite);
+      this.furnitureSprites.push(sprite);
+    }
   }
 
   /* ----------------------- Props públicos ------------------------- */
+
+  /** Aplica uma configuração visual (tema, decoração, letreiros e overrides). */
+  setConfig(config: OfficeConfig): void {
+    this.config = config ?? createDefaultOfficeConfig();
+    // Fora do runtime (antes do init), basta guardar: buildStage aplica tudo.
+    if (!this.ready || this.destroyed) return;
+
+    if (backdropKey(this.config) !== this.appliedBackdropKey) this.rebuildBackdrop();
+    if (labelKey(this.config) !== this.appliedLabelKey) this.rebuildLabels();
+    if (furnitureKey(this.config) !== this.appliedFurnitureKey) this.rebuildFurniture();
+    if (agentHueKey(this.config) !== this.appliedHueKey) {
+      this.appliedHueKey = agentHueKey(this.config);
+      for (const entity of this.entities.values()) this.syncEntityAppearance(entity);
+    }
+    // Nomes/aliases podem ter mudado mesmo sem mudança de paleta.
+    this.refreshNameTag(this.selectedId);
+  }
 
   setAgents(agents: AgentSnapshot[]): void {
     this.latestAgents = Array.isArray(agents) ? agents : [];
@@ -804,7 +917,8 @@ export class OfficeScene {
       const show = e.mode !== 'hidden' && e.alpha > 0.4 && (e.id === selected || e.id === this.hoveredId);
       e.nameTag.visible = show;
       if (show) {
-        const cached = this.getOrCreateNameTag(e.data.name);
+        const displayName = resolveAgentName(this.config, e.id, e.data.name);
+        const cached = this.getOrCreateNameTag(displayName);
         e.nameTag.texture = cached.texture;
         e.nameTag.anchor.set(cached.anchorX / cached.width, 1);
       }
@@ -853,6 +967,7 @@ export class OfficeScene {
         this.entities.set(agent.id, entity);
       } else {
         entity.data = agent;
+        this.syncEntityAppearance(entity);
       }
       entity.behavior = behaviors.get(agent.id) ?? entity.behavior;
     }
@@ -1020,7 +1135,8 @@ export class OfficeScene {
     if (!world || !this.bubbles || !this.shadowTex || !this.ringTex) {
       throw new Error('Cena não inicializada');
     }
-    const spec = buildAvatarSpec(agent);
+    const appliedHue = resolveAgentHue(this.config, agent.id, agent.hue);
+    const spec = buildAvatarSpec({ ...agent, hue: appliedHue });
     const sheet = buildAvatarSheet(spec);
     const root = new Container();
     root.sortableChildren = false;
@@ -1053,6 +1169,7 @@ export class OfficeScene {
       id: agent.id,
       data: agent,
       behavior: resolveBehavior(agent),
+      appliedHue,
       spec,
       sheet,
       root,
@@ -1087,6 +1204,25 @@ export class OfficeScene {
     };
     world.addChild(root);
     return entity;
+  }
+
+  /** Recria apenas a folha do avatar quando a matiz efetiva muda (sem recriar a entidade). */
+  private syncEntityAppearance(entity: AgentEntity): void {
+    const hue = resolveAgentHue(this.config, entity.id, entity.data.hue);
+    if (hue === entity.appliedHue) return;
+    entity.appliedHue = hue;
+    const oldSheet = entity.sheet;
+    const spec = buildAvatarSpec({ ...entity.data, hue });
+    const sheet = buildAvatarSheet(spec);
+    entity.spec = spec;
+    entity.sheet = sheet;
+    entity.animFrame = -1;
+    entity.sprite.anchor.set(sheet.anchorX / sheet.cellW, sheet.anchorY / sheet.cellH);
+    entity.sprite.texture = sheet.textures.idle_front[0];
+    for (const list of Object.values(oldSheet.textures)) {
+      for (const tex of list) tex.destroy(false);
+    }
+    oldSheet.source.destroy(true);
   }
 
   private removeEntity(id: string, entity: AgentEntity): void {
@@ -1509,6 +1645,9 @@ export class OfficeScene {
     this.backdropTexture = null;
     destroyTexture(this.labelTexture);
     this.labelTexture = null;
+    this.backdropSprite = null;
+    this.labelSprite = null;
+    this.furnitureSprites = [];
     for (const piece of this.furniture) destroyTexture(piece.sprite.texture);
     this.furniture = [];
     for (const piece of this.glass) destroyTexture(piece.sprite.texture);

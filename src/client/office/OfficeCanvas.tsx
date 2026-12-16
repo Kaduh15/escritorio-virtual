@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, type JSX } from 'react';
 import type { AgentSnapshot, SourceId } from '../../shared/types';
+import { createDefaultOfficeConfig, type OfficeConfig } from '../../shared/officeConfig';
 import { OfficeScene } from './OfficeScene';
 
 export interface OfficeCanvasProps {
@@ -13,6 +14,8 @@ export interface OfficeCanvasProps {
   onSelectAgent: (id: string | null) => void;
   followSelected: boolean;
   sourceId: SourceId;
+  /** Personalização visual do escritório (opcional; padrão = config atual). */
+  config?: OfficeConfig;
 }
 
 export default function OfficeCanvas(props: OfficeCanvasProps): JSX.Element {
@@ -29,6 +32,8 @@ export default function OfficeCanvas(props: OfficeCanvasProps): JSX.Element {
     const scene = new OfficeScene(host, {
       onSelectAgent: (id) => propsRef.current.onSelectAgent(id),
     });
+    // Aplica a config antes do init (buildStage já usa tema/decoração).
+    scene.setConfig(propsRef.current.config ?? createDefaultOfficeConfig());
     sceneRef.current = scene;
     let cancelled = false;
 
@@ -73,6 +78,11 @@ export default function OfficeCanvas(props: OfficeCanvasProps): JSX.Element {
     scene.setSource(props.sourceId);
     scene.setAgents(propsRef.current.agents);
   }, [props.sourceId]);
+
+  // Config visual: aplicada ao vivo, sem recriar a cena nem derrubar agentes.
+  useEffect(() => {
+    sceneRef.current?.setConfig(props.config ?? createDefaultOfficeConfig());
+  }, [props.config]);
 
   return (
     <div
