@@ -12,6 +12,7 @@ import {
   DESKS,
   GLASS_PANELS,
   MEETING_SPOTS,
+  deskLocalToWorld,
   project,
   type Desk,
   type Facing,
@@ -37,6 +38,87 @@ import { Rectangle, Texture } from 'pixi.js';
 const OUT = 'rgba(15,23,42,0.42)';
 const OUT_SOFT = 'rgba(15,23,42,0.28)';
 
+type LocalMap = (lx: number, ly: number) => [number, number];
+
+/**
+ * GridPen que desenha em coordenadas locais de uma estação e projeta para o
+ * mundo conforme a orientação (rotação de 0/90/180/270°). Caixas e faces são
+ * emitidas já alinhadas aos eixos do mundo, então só as faces visíveis à
+ * câmera isométrica aparecem, com sombreamento coerente.
+ */
+class MappedGridPen extends GridPen {
+  private readonly map: LocalMap;
+  private readonly swapAxes: boolean;
+
+  constructor(base: GridPen, map: LocalMap, swapAxes = false) {
+    super(base.pen, base.ox, base.oy, base.zBase);
+    this.map = map;
+    this.swapAxes = swapAxes;
+  }
+
+  override xy(lx: number, ly: number, z = 0): [number, number] {
+    const [wx, wy] = this.map(lx, ly);
+    return super.xy(wx, wy, z);
+  }
+
+  override box(
+    gx: number,
+    gy: number,
+    w: number,
+    d: number,
+    z0: number,
+    z1: number,
+    colors: Parameters<GridPen['box']>[6],
+    options?: Parameters<GridPen['box']>[7],
+  ): void {
+    const [ax, ay] = this.map(gx, gy);
+    const [bx, by] = this.map(gx + w, gy + d);
+    const minX = Math.min(ax, bx);
+    const minY = Math.min(ay, by);
+    super.box(minX, minY, Math.abs(bx - ax), Math.abs(by - ay), z0, z1, colors, options);
+  }
+
+  /** Face local voltada para +gy (girada junto com a estação). */
+  override faceGy(gx: number, gy: number, w: number, z0: number, z1: number, color: string): void {
+    const [ax, ay] = this.map(gx, gy);
+    const [bx, by] = this.map(gx + w, gy);
+    const normal = this.map(gx, gy + 1);
+    if (Math.abs(ay - by) < 1e-6) {
+      // Plano de gy constante no mundo: visível só se a normal aponta +gy.
+      if (normal[1] - ay > 0) super.faceGy(Math.min(ax, bx), ay, Math.abs(bx - ax), z0, z1, color);
+    } else if (Math.abs(ax - bx) < 1e-6) {
+      // Plano de gx constante no mundo: visível só se a normal aponta +gx.
+      if (normal[0] - ax > 0) super.faceGx(ax, Math.min(ay, by), Math.abs(by - ay), z0, z1, color);
+    }
+  }
+
+  /** Face local voltada para +gx (girada junto com a estação). */
+  override faceGx(gx: number, gy: number, d: number, z0: number, z1: number, color: string): void {
+    const [ax, ay] = this.map(gx, gy);
+    const [bx, by] = this.map(gx, gy + d);
+    const normal = this.map(gx + 1, gy);
+    if (Math.abs(ax - bx) < 1e-6) {
+      if (normal[1] - ay > 0) super.faceGy(ax, Math.min(ay, by), Math.abs(by - ay), z0, z1, color);
+    } else if (Math.abs(ay - by) < 1e-6) {
+      if (normal[0] - ax > 0) super.faceGx(Math.min(ax, bx), ay, Math.abs(bx - ax), z0, z1, color);
+    }
+  }
+
+  /** A face local +gy está voltada para a câmera depois da rotação? */
+  faceGyVisible(gx: number, gy: number): boolean {
+    const [ax, ay] = this.map(gx, gy);
+    const [, by] = this.map(gx + 1, gy);
+    const normal = this.map(gx, gy + 1);
+    if (Math.abs(ay - by) < 1e-6) return normal[1] - ay > 0;
+    return normal[0] - ax > 0;
+  }
+
+  override groundShadow(cx: number, cy: number, rx: number, ry: number, color = 'rgba(10,15,30,0.28)'): void {
+    const [wx, wy] = this.map(cx, cy);
+    super.groundShadow(wx, wy, this.swapAxes ? ry : rx, this.swapAxes ? rx : ry, color);
+  }
+}
+
 /* ================================================================== */
 /* MÓVEIS                                                              */
 /* ================================================================== */
@@ -48,7 +130,21 @@ const MUG_COLORS = ['#e06c5a', '#e8b04b', '#4f9d9a', '#e8e1d2', '#7aa6e0', '#c97
 function buildDeskSprite(desk: Desk): BuiltSprite {
   const idx = desk.index;
   const mugColor = MUG_COLORS[idx % MUG_COLORS.length];
-  return buildIsoSprite({ gx0: -0.15, gy0: -0.1, gx1: 2.15, gy1: 1.9, zMin: 0, zMax: 17, pad: 2 }, (g) => {
+  const map: LocalMap = (lx, ly) => deskLocalToWorld(desk.facing, lx, ly);
+  const swap = desk.facing === 'left' || desk.facing === 'right';
+  // Limites do sprite no espaço do mundo (após a rotação da estação).
+  const corners: Array<[number, number]> = [
+    map(-0.15, -0.25),
+    map(2.15, -0.25),
+    map(2.15, 1.9),
+    map(-0.15, 1.9),
+  ];
+  const gx0 = Math.min(...corners.map((c) => c[0]));
+  const gx1 = Math.max(...corners.map((c) => c[0]));
+  const gy0 = Math.min(...corners.map((c) => c[1]));
+  const gy1 = Math.max(...corners.map((c) => c[1]));
+  return buildIsoSprite({ gx0, gy0, gx1, gy1, zMin: 0, zMax: 17, pad: 2 }, (gBase) => {
+    const g = new MappedGridPen(gBase, map, swap);
     const { pen } = g;
     // Sombras no chão.
     g.groundShadow(1.0, 0.62, 1.18, 0.66, 'rgba(10,15,30,0.24)');
@@ -60,21 +156,23 @@ function buildDeskSprite(desk: Desk): BuiltSprite {
     g.box(1.8, 0.08, 0.14, 0.14, 0, 11, legColors);
     // Gaveteiro à direita.
     g.box(1.34, 0.16, 0.54, 0.68, 0.5, 10.6, { top: '#c08a58', left: '#b07a49', right: '#96653b' }, { outline: OUT });
-    // Frentes das gavetas (face +gy).
-    for (const [z0, z1] of [
-      [6.0, 9.7],
-      [2.2, 5.6],
-    ] as Array<[number, number]>) {
-      g.faceGy(1.39, 0.84, 0.44, z0, z1, '#c99563');
-      const a = g.xy(1.39, 0.84, z1);
-      const b = g.xy(1.83, 0.84, z1);
-      pen.line(a[0], a[1], b[0], b[1], 'rgba(90,58,30,0.6)');
-      const c = g.xy(1.39, 0.84, z0);
-      const d = g.xy(1.83, 0.84, z0);
-      pen.line(c[0], c[1], d[0], d[1], 'rgba(60,38,20,0.55)');
-      const k = g.xy(1.61, 0.84, (z0 + z1) / 2 + 0.4);
-      pen.rect(k[0] - 1, k[1] - 1, 3, 2, '#f1dcae');
-      pen.px(k[0], k[1] + 1, '#8a6a3c');
+    // Frentes das gavetas (face +gy, quando voltada para a câmera).
+    if (g.faceGyVisible(1.39, 0.84)) {
+      for (const [z0, z1] of [
+        [6.0, 9.7],
+        [2.2, 5.6],
+      ] as Array<[number, number]>) {
+        g.faceGy(1.39, 0.84, 0.44, z0, z1, '#c99563');
+        const a = g.xy(1.39, 0.84, z1);
+        const b = g.xy(1.83, 0.84, z1);
+        pen.line(a[0], a[1], b[0], b[1], 'rgba(90,58,30,0.6)');
+        const c = g.xy(1.39, 0.84, z0);
+        const d = g.xy(1.83, 0.84, z0);
+        pen.line(c[0], c[1], d[0], d[1], 'rgba(60,38,20,0.55)');
+        const k = g.xy(1.61, 0.84, (z0 + z1) / 2 + 0.4);
+        pen.rect(k[0] - 1, k[1] - 1, 3, 2, '#f1dcae');
+        pen.px(k[0], k[1] + 1, '#8a6a3c');
+      }
     }
     // Pernas da frente.
     g.box(0.06, 0.78, 0.14, 0.14, 0, 11, legColors);
@@ -112,7 +210,7 @@ function buildDeskSprite(desk: Desk): BuiltSprite {
     pen.px(mc[0], mc[1], '#8c98ab');
 
     // Caneca.
-    const mugG = new GridPen(pen, g.ox, g.oy, 0);
+    const mugG = new MappedGridPen(gBase, map, swap);
     mugG.box(1.62, 0.28, 0.14, 0.14, 13, 14.6, { top: '#f2ead8', left: shade(mugColor, -0.15), right: shade(mugColor, -0.3) }, { outline: 'rgba(8,12,24,0.55)' });
     g.pen.poly(mugG.quad(1.65, 0.31, 0.08, 0.08, 14.6), '#3b2416');
     const hA = g.xy(1.76, 0.35, 14.2);
@@ -292,7 +390,26 @@ function buildMonitorScreen(state: MonitorState, frame: number): HTMLCanvasEleme
   return canvas;
 }
 
-export function buildMonitorTextures(): MonitorTextures {
+/** Coordenadas locais do monitor (centro do móvel em 0,0). */
+function monitorMap(facing: Facing): { map: LocalMap; swap: boolean } {
+  switch (facing) {
+    case 'front':
+      return { map: (x, y) => [-x, -y], swap: false };
+    case 'left':
+      return { map: (x, y) => [y, x], swap: true };
+    case 'right':
+      return { map: (x, y) => [-y, x], swap: true };
+    default:
+      return { map: (x, y) => [x, y], swap: false };
+  }
+}
+
+/**
+ * Gera as texturas do monitor para uma orientação. A tela fica voltada para
+ * quem está sentado; quando isso aponta para longe da câmera (mesas front/
+ * right), vê-se a traseira da carcaça, com a mesma silhueta isométrica.
+ */
+export function buildMonitorTextures(facing: Facing = 'back'): MonitorTextures {
   // Gera cada frame em um pequeno canvas e compõe com a moldura isométrica.
   const states: MonitorState[] = ['off', 'working', 'ready', 'blocked'];
   const framesByState: Record<MonitorState, number> = { off: 1, working: 3, ready: 1, blocked: 1 };
@@ -301,44 +418,68 @@ export function buildMonitorTextures(): MonitorTextures {
   let anchorY = 0;
   let width = 0;
   let height = 0;
+  const { map, swap } = monitorMap(facing);
+  const corners: Array<[number, number]> = [
+    map(-0.75, -0.25),
+    map(0.75, -0.25),
+    map(0.75, 0.25),
+    map(-0.75, 0.25),
+  ];
+  const gx0 = Math.min(...corners.map((c) => c[0]));
+  const gx1 = Math.max(...corners.map((c) => c[0]));
+  const gy0 = Math.min(...corners.map((c) => c[1]));
+  const gy1 = Math.max(...corners.map((c) => c[1]));
 
   for (const state of states) {
     for (let f = 0; f < framesByState[state]; f += 1) {
       const screen = buildMonitorScreen(state, f);
       const sc = screen.getContext('2d')?.getImageData(0, 0, MON_W, MON_H).data;
       const built = buildIsoSprite(
-        { gx0: -0.75, gy0: -0.25, gx1: 0.75, gy1: 0.25, zMin: 13, zMax: 32, zBase: 13, pad: 2 },
-        (g) => {
+        { gx0, gy0, gx1, gy1, zMin: 13, zMax: 32, zBase: 13, pad: 2 },
+        (gBase) => {
+          const g = new MappedGridPen(gBase, map, swap);
           const { pen } = g;
           // Base e pescoço.
           g.box(-0.24, -0.2, 0.48, 0.28, 13, 14, { top: '#3a4456', left: '#2a3242', right: '#222937' }, { outline: OUT });
           g.box(-0.06, -0.14, 0.12, 0.12, 14, 17.5, { top: '#394354', left: '#2b3342', right: '#232a37' }, { outline: null });
           // Corpo do monitor (faces de trás e lateral).
           g.box(-0.66, -0.16, 1.32, 0.1, 17, 32, { top: '#2a3345', left: '#1d2534', right: '#1a2130' }, { outline: OUT });
-          // Moldura frontal (face +gy em gy = -0.06).
-          const gyFace = -0.06;
-          g.faceGy(-0.66, gyFace, 1.32, 17, 32, '#232c3c');
-          // Moldura interna mais clara.
-          g.faceGy(-0.6, gyFace, 1.2, 17.6, 31.4, '#111827');
-          // Tela: mapeia o bitmap 18×12 na face +gy (paralela a gx).
-          const tl = g.xy(-0.56, gyFace, 30.68);
-          const tlX = Math.round(tl[0]);
-          const tlY = Math.round(tl[1]);
-          if (sc) {
-            for (let u = 0; u < MON_W; u += 1) {
-              const shift = Math.round(u * 0.5);
-              for (let v = 0; v < MON_H; v += 1) {
-                const i = (v * MON_W + u) * 4;
-                pen.px(tlX + u, tlY + shift + v, `rgb(${sc[i]},${sc[i + 1]},${sc[i + 2]})`);
+          if (g.faceGyVisible(-0.66, -0.06)) {
+            // Moldura frontal (face +gy em gy = -0.06).
+            const gyFace = -0.06;
+            g.faceGy(-0.66, gyFace, 1.32, 17, 32, '#232c3c');
+            // Moldura interna mais clara.
+            g.faceGy(-0.6, gyFace, 1.2, 17.6, 31.4, '#111827');
+            // Tela: mapeia o bitmap 18×12 na face +gy (paralela a gx).
+            const tl = g.xy(-0.56, gyFace, 30.68);
+            const tlX = Math.round(tl[0]);
+            const tlY = Math.round(tl[1]);
+            if (sc) {
+              for (let u = 0; u < MON_W; u += 1) {
+                const shift = Math.round(u * 0.5);
+                for (let v = 0; v < MON_H; v += 1) {
+                  const i = (v * MON_W + u) * 4;
+                  pen.px(tlX + u, tlY + shift + v, `rgb(${sc[i]},${sc[i + 1]},${sc[i + 2]})`);
+                }
               }
             }
+            // Brilho superior da carcaça e LED.
+            const top = g.xy(-0.66, gyFace, 32);
+            const topR = g.xy(0.66, gyFace, 32);
+            pen.line(top[0], top[1], topR[0], topR[1] - 1, withAlpha('#93a6c4', 0.45));
+            const led = g.xy(0.5, gyFace, 17.9);
+            pen.px(led[0], led[1], state === 'off' ? '#475569' : state === 'blocked' ? '#fbbf24' : '#4ade80');
+          } else {
+            // Traseira visível: painel de ventilação e LED de energia.
+            const vents = [22, 24, 26, 28];
+            for (const z of vents) {
+              const a = g.xy(-0.4, -0.06, z);
+              const b = g.xy(0.4, -0.06, z);
+              pen.line(a[0], a[1], b[0], b[1], withAlpha('#3b465c', 0.75));
+            }
+            const led = g.xy(0.46, -0.06, 19.2);
+            pen.px(led[0], led[1], state === 'off' ? '#475569' : state === 'blocked' ? '#fbbf24' : '#4ade80');
           }
-          // Brilho superior da carcaça e LED.
-          const top = g.xy(-0.66, gyFace, 32);
-          const topR = g.xy(0.66, gyFace, 32);
-          pen.line(top[0], top[1], topR[0], topR[1] - 1, withAlpha('#93a6c4', 0.45));
-          const led = g.xy(0.5, gyFace, 17.9);
-          pen.px(led[0], led[1], state === 'off' ? '#475569' : state === 'blocked' ? '#fbbf24' : '#4ade80');
         },
       );
       anchorX = built.anchorX;

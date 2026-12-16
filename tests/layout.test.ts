@@ -14,6 +14,8 @@ import {
   WORLD_H,
   WORLD_W,
   canStep,
+  deskCells,
+  deskSize,
   findPath,
   isBlocked,
   isWalkable,
@@ -101,18 +103,17 @@ describe('layout do escritório', () => {
       const key = `${desk.dx},${desk.dy}`;
       expect(seen.has(key), `mesa duplicada em ${key}`).toBe(false);
       seen.add(key);
-      for (const [x, y] of [
-        [desk.dx, desk.dy],
-        [desk.dx + 1, desk.dy],
-      ] as const) {
+      expect(deskCells(desk)).toHaveLength(2);
+      for (const [x, y] of deskCells(desk)) {
         const cellKey = `${x},${y}`;
         expect(cells.has(cellKey), `mesa sobreposta em ${cellKey}`).toBe(false);
         cells.add(cellKey);
         expect(roomAt(x + 0.5, y + 0.5).id, `célula ${cellKey} da ${desk.id} fora da sala work`).toBe('work');
         expect(isBlocked(x, y), `célula da mesa ${desk.id} deveria estar bloqueada`).toBe(true);
       }
-      expect(desk.center.gx).toBeCloseTo(desk.dx + 1);
-      expect(desk.center.gy).toBeCloseTo(desk.dy + 0.5);
+      const [w, d] = deskSize(desk.facing);
+      expect(desk.center.gx).toBeCloseTo(desk.dx + w / 2);
+      expect(desk.center.gy).toBeCloseTo(desk.dy + d / 2);
       expect(roomAt(desk.center.gx, desk.center.gy).id).toBe('work');
       expect(roomAt(desk.spot.seat.gx, desk.spot.seat.gy).id).toBe('work');
       expect(roomAt(desk.spot.stand[0] + 0.5, desk.spot.stand[1] + 0.5).id).toBe('work');

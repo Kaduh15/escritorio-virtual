@@ -86,47 +86,144 @@ export interface Desk {
   id: string;
   index: number;
   /**
-   * Célula esquerda/trás do tampo: o móvel ocupa 2×1 tiles, ou seja, as
-   * células (dx, dy) e (dx+1, dy) — em coordenadas contínuas, gx dx..dx+2 e
-   * gy dy..dy+1. As duas células entram em BLOCKED_CELLS.
+   * Célula mínima do móvel (canto superior/esquerdo). O tampo ocupa 2×1 tiles
+   * (dx,dy)/(dx+1,dy) quando `facing` é front/back, ou 1×2 tiles
+   * (dx,dy)/(dx,dy+1) quando é left/right. As células entram em BLOCKED_CELLS.
    */
   dx: number;
   dy: number;
+  /** Orientação da estação (direção para onde o ocupante olha). */
+  facing: Facing;
   center: Point;
   monitor: Point;
   spot: Spot;
 }
 
-const DESK_DX = [2, 6, 10, 14];
-const DESK_DY = [1, 4, 7, 10];
-
-export const DESKS: Desk[] = (() => {
-  const desks: Desk[] = [];
-  let index = 0;
-  for (const dy of DESK_DY) {
-    for (const dx of DESK_DX) {
-      const center = { gx: dx + 1, gy: dy + 0.5 };
-      desks.push({
-        id: `desk-${index + 1}`,
-        index,
-        dx,
-        dy,
-        center,
-        monitor: { gx: dx + 1, gy: dy + 0.42 },
-        spot: {
-          id: `desk-spot-${index + 1}`,
-          group: 'desk',
-          seat: { gx: dx + 1, gy: dy + 1.22 },
-          stand: [dx + 1, dy + 1],
-          facing: 'back',
-          sit: true,
-        },
-      });
-      index += 1;
-    }
+/** Células ocupadas pelo tampo de uma mesa, segundo a orientação. */
+export function deskCells(desk: Pick<Desk, 'dx' | 'dy' | 'facing'>): Array<[number, number]> {
+  if (desk.facing === 'left' || desk.facing === 'right') {
+    return [
+      [desk.dx, desk.dy],
+      [desk.dx, desk.dy + 1],
+    ];
   }
-  return desks;
-})();
+  return [
+    [desk.dx, desk.dy],
+    [desk.dx + 1, desk.dy],
+  ];
+}
+
+/** Dimensões do tampo em tiles (largura em gx, profundidade em gy). */
+export function deskSize(facing: Facing): [number, number] {
+  return facing === 'left' || facing === 'right' ? [1, 2] : [2, 1];
+}
+
+/**
+ * Converte coordenadas locais da estação (tampo 2×1 em gx 0..2 / gy 0..1,
+ * cadeira em gy ≈ 1.24) para deslocamento em relação à âncora (dx, dy).
+ */
+export function deskLocalToWorld(facing: Facing, lx: number, ly: number): [number, number] {
+  switch (facing) {
+    case 'front':
+      return [2 - lx, 1 - ly];
+    case 'left':
+      return [ly, lx];
+    case 'right':
+      return [1 - ly, lx];
+    default:
+      return [lx, ly];
+  }
+}
+
+/** Coordenadas locais do monitor (tela voltada para quem está sentado). */
+export const DESK_MONITOR_LOCAL = { gx: 1, gy: 0.42 } as const;
+
+/** Coordenadas locais do assento da cadeira. */
+export const DESK_SEAT_LOCAL = { gx: 1, gy: 1.22 } as const;
+
+interface DeskSpec {
+  dx: number;
+  dy: number;
+  facing: Facing;
+}
+
+/**
+ * Planta em 4 ilhas/pods de 4 mesas, separadas por corredores:
+ * - A (janela, topo): 4 mesas em bancada voltadas para as janelas da parede.
+ * - B (duas estações duplas verticais, canto superior direito): mesas frente a
+ *   frente ao longo de gx, com corredor central em x 13..15.
+ * - C (duas estações duplas horizontais, canto inferior esquerdo): mesas frente
+ *   a frente com corredor central na linha y = 8.
+ * - D (ilha em L/canto, canto inferior direito): bancada no topo descendo em
+ *   coluna pela direita.
+ */
+const DESK_SPECS: DeskSpec[] = [
+  // Pod A — conjunto voltado para as janelas (parede gy = 0).
+  { dx: 1, dy: 1, facing: 'back' },
+  { dx: 3, dy: 1, facing: 'back' },
+  { dx: 5, dy: 1, facing: 'back' },
+  { dx: 7, dy: 1, facing: 'back' },
+
+  // Pod B — duas estações duplas verticais frente a frente (corredor x 13..15).
+  { dx: 12, dy: 1, facing: 'right' },
+  { dx: 16, dy: 1, facing: 'left' },
+  { dx: 12, dy: 4, facing: 'right' },
+  { dx: 16, dy: 4, facing: 'left' },
+
+  // Pod C — duas estações duplas horizontais frente a frente (corredor y = 8).
+  { dx: 1, dy: 7, facing: 'front' },
+  { dx: 4, dy: 7, facing: 'front' },
+  { dx: 1, dy: 9, facing: 'back' },
+  { dx: 4, dy: 9, facing: 'back' },
+
+  // Pod D — ilha em L/canto: bancada no topo + perna vertical à direita.
+  { dx: 10, dy: 7, facing: 'back' },
+  { dx: 12, dy: 7, facing: 'back' },
+  { dx: 14, dy: 8, facing: 'left' },
+  { dx: 14, dy: 10, facing: 'left' },
+];
+
+function buildDesk(index: number, spec: DeskSpec): Desk {
+  const { dx, dy, facing } = spec;
+  const [w, d] = deskSize(facing);
+  const [seatX, seatY] = deskLocalToWorld(facing, DESK_SEAT_LOCAL.gx, DESK_SEAT_LOCAL.gy);
+  const [monX, monY] = deskLocalToWorld(facing, DESK_MONITOR_LOCAL.gx, DESK_MONITOR_LOCAL.gy);
+  const seat = { gx: dx + seatX, gy: dy + seatY };
+  const stand: [number, number] = [Math.floor(seat.gx), Math.floor(seat.gy)];
+  return {
+    id: `desk-${index + 1}`,
+    index,
+    dx,
+    dy,
+    facing,
+    center: { gx: dx + w / 2, gy: dy + d / 2 },
+    monitor: { gx: dx + monX, gy: dy + monY },
+    spot: {
+      id: `desk-spot-${index + 1}`,
+      group: 'desk',
+      seat,
+      stand,
+      facing,
+      sit: true,
+    },
+  };
+}
+
+export const DESKS: Desk[] = DESK_SPECS.map((spec, index) => buildDesk(index, spec));
+
+export interface DeskPod {
+  id: 'janela' | 'duplas-verticais' | 'duplas-horizontais' | 'ilha-l';
+  name: string;
+  deskIndices: number[];
+}
+
+/** As 4 ilhas/pods de 4 mesas que organizam a sala de trabalho. */
+export const DESK_PODS: DeskPod[] = [
+  { id: 'janela', name: 'Conjunto voltado para a janela', deskIndices: [0, 1, 2, 3] },
+  { id: 'duplas-verticais', name: 'Estações duplas frente a frente (vertical)', deskIndices: [4, 5, 6, 7] },
+  { id: 'duplas-horizontais', name: 'Estações duplas frente a frente (horizontal)', deskIndices: [8, 9, 10, 11] },
+  { id: 'ilha-l', name: 'Ilha em L / canto', deskIndices: [12, 13, 14, 15] },
+];
 
 /**
  * Spots de apoio para trabalho excedente quando há mais agentes precisando de
@@ -134,12 +231,12 @@ export const DESKS: Desk[] = (() => {
  * sem monitor/cadeira próprios; cada agente excedente ocupa um spot único.
  */
 export const DESK_OVERFLOW_SPOTS: Spot[] = [
-  { id: 'desk-overflow-0', group: 'desk', seat: { gx: 1.5, gy: 2.5 }, stand: [1, 2], facing: 'front', sit: false },
-  { id: 'desk-overflow-1', group: 'desk', seat: { gx: 1.5, gy: 5.5 }, stand: [1, 5], facing: 'front', sit: false },
-  { id: 'desk-overflow-2', group: 'desk', seat: { gx: 1.5, gy: 8.5 }, stand: [1, 8], facing: 'front', sit: false },
-  { id: 'desk-overflow-3', group: 'desk', seat: { gx: 1.5, gy: 11.5 }, stand: [1, 11], facing: 'front', sit: false },
-  { id: 'desk-overflow-4', group: 'desk', seat: { gx: 17.5, gy: 2.5 }, stand: [17, 2], facing: 'back', sit: false },
-  { id: 'desk-overflow-5', group: 'desk', seat: { gx: 17.5, gy: 5.5 }, stand: [17, 5], facing: 'back', sit: false },
+  { id: 'desk-overflow-0', group: 'desk', seat: { gx: 1.5, gy: 3.5 }, stand: [1, 3], facing: 'right', sit: false },
+  { id: 'desk-overflow-1', group: 'desk', seat: { gx: 9.5, gy: 3.5 }, stand: [9, 3], facing: 'left', sit: false },
+  { id: 'desk-overflow-2', group: 'desk', seat: { gx: 17.5, gy: 7.5 }, stand: [17, 7], facing: 'left', sit: false },
+  { id: 'desk-overflow-3', group: 'desk', seat: { gx: 17.5, gy: 10.5 }, stand: [17, 10], facing: 'left', sit: false },
+  { id: 'desk-overflow-4', group: 'desk', seat: { gx: 7.5, gy: 11.5 }, stand: [7, 11], facing: 'front', sit: false },
+  { id: 'desk-overflow-5', group: 'desk', seat: { gx: 3.5, gy: 11.5 }, stand: [3, 11], facing: 'back', sit: false },
 ];
 
 export interface DeskAllocation {
@@ -297,10 +394,9 @@ export const BLOCKED_CELLS: ReadonlySet<string> = (() => {
     block(GRID_W - 1, y);
   }
 
-  // Mesas de trabalho
+  // Mesas de trabalho (2×1 ou 1×2 conforme a orientação)
   for (const desk of DESKS) {
-    block(desk.dx, desk.dy);
-    block(desk.dx + 1, desk.dy);
+    for (const [x, y] of deskCells(desk)) block(x, y);
   }
 
   // Sala de reunião: mesa central

@@ -67,7 +67,7 @@ const MAX_ZOOM = 4.0;
 /** Retângulo de conteúdo do diorama usado no enquadramento inicial. */
 const FIT = { x: 38, y: 24, w: 788, h: 462 };
 const ENTRY_TILE: [number, number] = [25, 19];
-const DESK_STORAGE_KEY = 'escritorio-virtual:desks:v2';
+const DESK_STORAGE_KEY = 'escritorio-virtual:desks:v3';
 /** ~3,9 tiles/s: entrada → mesa em 6–10 s e mesa → reunião em 5–9 s. */
 const WALK_SPEED = 3.9;
 const SETTLE_TIME = 0.24;
@@ -277,12 +277,18 @@ export class OfficeScene {
   private furniture: FurniturePiece[] = [];
   private furnitureSprites: Sprite[] = [];
   private glass: GlassPiece[] = [];
-  private monitors: MonitorTextures | null = null;
+  private monitors: Map<Facing, MonitorTextures> | null = null;
   private bubbles: BubbleTextures | null = null;
   private shadowTex: Texture | null = null;
   private ringTex: Texture | null = null;
   private nameTags = new Map<string, NameTagTexture>();
-  private monitorSprites: Array<{ sprite: Sprite; deskIndex: number; state: MonitorState; frame: number }> = [];
+  private monitorSprites: Array<{
+    sprite: Sprite;
+    deskIndex: number;
+    facing: Facing;
+    state: MonitorState;
+    frame: number;
+  }> = [];
 
   // Estado dos agentes.
   private entities = new Map<string, AgentEntity>();
@@ -451,17 +457,20 @@ export class OfficeScene {
       world.addChild(sprite);
     }
 
-    // Monitores dinâmicos.
-    this.monitors = buildMonitorTextures();
-    const mon = this.monitors;
+    // Monitores dinâmicos (uma variação de textura por orientação de mesa).
+    this.monitors = new Map();
+    for (const facing of ['back', 'front', 'left', 'right'] as Facing[]) {
+      this.monitors.set(facing, buildMonitorTextures(facing));
+    }
     DESKS.forEach((desk, i) => {
+      const mon = this.monitors!.get(desk.facing) ?? this.monitors!.get('back')!;
       const sprite = new Sprite(mon.textures.off[0]);
       const p = project(desk.monitor.gx, desk.monitor.gy);
       sprite.anchor.set(mon.anchorX / mon.width, mon.anchorY / mon.height);
       sprite.position.set(p.x, p.y);
       sprite.zIndex = depthZ(desk.dx + desk.dy + 1.55);
       world.addChild(sprite);
-      this.monitorSprites.push({ sprite, deskIndex: i, state: 'off', frame: -1 });
+      this.monitorSprites.push({ sprite, deskIndex: i, facing: desk.facing, state: 'off', frame: -1 });
     });
 
     // Texturas diversas.
@@ -1473,8 +1482,9 @@ export class OfficeScene {
       animKey = `walk_${v.view}`;
       flip = v.flip;
     } else if (sitting && spot) {
+      // Poses sentadas para as 4 orientações (right = left espelhado).
       if (spot.facing === 'front') animKey = 'sit_front';
-      else if (spot.facing === 'back' || spot.group === 'desk') animKey = 'sit_back';
+      else if (spot.facing === 'back') animKey = 'sit_back';
       else {
         animKey = 'sit_left';
         flip = spot.facing === 'right';
@@ -1494,7 +1504,7 @@ export class OfficeScene {
       frame = Math.floor(e.walkClock * 9 + phase * 0.1) % 4;
     } else if (animKey === 'idle_front' || animKey === 'idle_back' || animKey === 'idle_left') {
       frame = Math.floor(this.time * 1.7 + phase) % 2;
-    } else if (animKey === 'sit_back') {
+    } else if (animKey.startsWith('sit_')) {
       const typing = spot?.group === 'desk' && e.action === 'typing' && e.mode === 'arrived';
       frame = typing ? Math.floor(this.time * 5 + phase) % 2 : Math.floor(this.time * 1.05 + phase) % 2;
     } else {
@@ -1586,7 +1596,9 @@ export class OfficeScene {
     if (!this.monitors) return;
     for (let i = 0; i < this.monitorSprites.length; i += 1) {
       const mon = this.monitorSprites[i];
-      const list = this.monitors.textures[mon.state];
+      const texSet = this.monitors.get(mon.facing) ?? this.monitors.get('back');
+      if (!texSet) continue;
+      const list = texSet.textures[mon.state];
       let frame = 0;
       if (mon.state === 'working' && list.length > 1) {
         frame = Math.floor(this.time * 2.8 + i * 0.37) % list.length;
@@ -1653,7 +1665,9 @@ export class OfficeScene {
     for (const piece of this.glass) destroyTexture(piece.sprite.texture);
     this.glass = [];
     if (this.monitors) {
-      for (const list of Object.values(this.monitors.textures)) for (const tex of list) destroyTexture(tex);
+      for (const set of this.monitors.values()) {
+        for (const list of Object.values(set.textures)) for (const tex of list) destroyTexture(tex);
+      }
       this.monitors = null;
     }
     if (this.bubbles) {
