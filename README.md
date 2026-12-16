@@ -14,6 +14,10 @@ o banco e não precisa de conta, chave ou login.
 
 > Este é um projeto independente e não é afiliado ao OpenBot.
 
+**Página de apresentação:** https://kaduh15.github.io/escritorio-virtual/ (arquivos estáticos em
+`public/site/`, publicados pelo workflow `.github/workflows/pages.yml`). Para pré-visualizar localmente:
+`python3 -m http.server 4292 --directory public/site`.
+
 ## Como rodar
 
 Requisitos: **Node.js 22.13+** (testado com Node 26 no Linux). O OpenBot é opcional — sem ele,
@@ -313,7 +317,7 @@ curl -X PUT http://127.0.0.1:4173/api/config \
 
 ## Testes
 
-`npm test` roda a suíte Vitest (63 testes em 5 arquivos):
+`npm test` roda a suíte Vitest (192 testes em 14 arquivos):
 
 - `tests/behavior.test.ts` — mapeamento fase/atividade → comportamento visual, textos e formatação.
 - `tests/openbotReader.test.ts` — leitura do SQLite do OpenBot em bancos de teste: fases, atividades,

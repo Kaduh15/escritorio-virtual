@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Escritório Virtual — seus agentes do OpenBot em pixel art</title>
+    <meta
+      name="description"
+      content="Escritório isométrico em pixel art que mostra seus agentes do OpenBot ao vivo. Veja quem trabalha, quem precisa de você e quem foi tomar um café — somente leitura, open source e fácil de rodar."
+    />
+    <meta name="theme-color" content="#0b0d16" />
+    <meta property="og:title" content="Escritório Virtual — seus agentes do OpenBot em pixel art" />
+    <meta
+      property="og:description"
+      content="Um escritório isométrico que mostra seus agentes do OpenBot trabalhando ao vivo. Rode no seu OpenBot com npm ou Docker."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://kaduh15.github.io/escritorio-virtual/" />
+    <meta property="og:image" content="https://kaduh15.github.io/escritorio-virtual/img/hero-office.webp" />
+    <link rel="icon" href="img/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Escritório Virtual — início">
+          <svg class="brand-mark" viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
+            <path d="M20 3 35 11v18L20 37 5 29V11Z" fill="#0f766e" stroke="#99f6e4" stroke-width="1.5" />
+            <path d="M5 11 20 19l15-8M20 19v18" fill="none" stroke="#99f6e4" stroke-width="1.2" opacity=".7" />
+            <rect x="13" y="14" width="6" height="6" fill="#fde68a" />
+            <rect x="22" y="20" width="5" height="5" fill="#fdba74" />
+            <rect x="14" y="24" width="4" height="4" fill="#67e8f9" />
+          </svg>
+          <span class="brand-text">
+            <span class="brand-name">Escritório Virtual</span>
+            <span class="brand-sub">open source · somente leitura</span>
+          </span>
+        </a>
+
+        <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Abrir menu">
+          <span></span><span></span><span></span>
+        </button>
+
+        <nav class="site-nav" id="site-nav" aria-label="Navegação principal">
+          <a href="#recursos">Recursos</a>
+          <a href="#vida">Vida</a>
+          <a href="#como-rodar">Como rodar</a>
+          <a href="#faq">FAQ</a>
+          <a class="btn btn--ghost btn--sm" href="https://github.com/Kaduh15/escritorio-virtual" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+            GitHub
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="conteudo">
+      <section class="hero" id="top">
+        <div class="container hero-inner">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> Observador independente do OpenBot</p>
+          <h1>Seus agentes do OpenBot,<br /><span class="hl">vivos em um escritório pixel art.</span></h1>
+          <p class="lead">
+            Transforme o <code>openbot.db</code> em um escritório isométrico ao vivo. Acompanhe quem está
+            codando, quem travou esperando sua aprovação e quem foi tomar um café — sem login, sem nuvem
+            e sem escrever no seu banco.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn--primary" href="https://github.com/Kaduh15/escritorio-virtual" target="_blank" rel="noopener noreferrer">
+              Ver no GitHub
+              <span class="btn-arrow" aria-hidden="true">→</span>
+            </a>
+            <a class="btn btn--secondary" href="#como-rodar">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M2 2h12v12H2V2Zm1.5 1.5v9h9v-9h-9Zm1.2 1.5h6.6v1.4H4.7V5Zm0 2.6h6.6v1.4H4.7V7.6Zm0 2.6h4.2v1.4H4.7V10.2Z"/></svg>
+              Como rodar no meu OpenBot
+            </a>
+          </div>
+          <ul class="trust-list" aria-label="Destaques">
+            <li>Somente leitura</li>
+            <li>Sem conta ou login</li>
+            <li>Open source</li>
+            <li>Arte procedural</li>
+          </ul>
+
+          <figure class="hero-frame" aria-label="Captura do escritório virtual em modo demonstração">
+            <div class="window-bar" aria-hidden="true">
+              <span class="win-dots"><i></i><i></i><i></i></span>
+              <span class="win-title">escritorio-virtual — demonstração</span>
+              <span class="win-tag">8 agentes fictícios</span>
+            </div>
+            <div class="frame-screen">
+              <img src="img/hero-office.webp" width="1440" height="900" alt="Escritório isométrico em pixel art com ilhas de mesas, sala de reunião, copa, lounge e recepção; à esquerda a barra lateral de agentes." fetchpriority="high" />
+            </div>
+            <figcaption>Modo demonstração (<code>?source=demo</code>): funciona sem o OpenBot instalado.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section states" aria-labelledby="estados-titulo">
+        <div class="container">
+          <div class="section-heading">
+            <p class="kicker">Estados dos agentes</p>
+            <h2 id="estados-titulo">Como eles se comportam no escritório</h2>
+          </div>
+          <div class="state-grid">
+            <article class="state-card state-card--working">
+              <span class="state-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="2" d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/></svg>
+              </span>
+              <div><h3>Trabalhando</h3><p>Digitando na mesa, com monitor ativo e pequenas pausas.</p></div>
+            </article>
+            <article class="state-card state-card--blocked">
+              <span class="state-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="2" d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.2-1.5 2.5M12 17.5v.2"/></svg>
+              </span>
+              <div><h3>Aguardando você</h3><p>Fica bloqueado, levanta a mão e aparece na Central de atenção.</p></div>
+            </article>
+            <article class="state-card state-card--idle">
+              <span class="state-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="2" d="M6 4h12v5a6 6 0 0 1-12 0V4Zm3 16h6m-3-3v3"/></svg>
+              </span>
+              <div><h3>Ocioso</h3><p>Relaxa no lounge ou vai à copa, com passeios curtos e conversas.</p></div>
+            </article>
+            <article class="state-card state-card--meeting">
+              <span class="state-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 20v-2a4 4 0 0 1 4-4h1a4 4 0 0 1 4 4v2m-2-11a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm7 11v-1.5a4 4 0 0 0-2.5-3.7M16 12a3 3 0 1 0-1-5.8"/></svg>
+              </span>
+              <div><h3>Em reunião</h3><p>O time se encontra na sala de vidro com mesas e cadeiras.</p></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section gallery-section" id="vida" aria-labelledby="galeria-titulo">
+        <div class="container">
+          <div class="section-heading">
+            <p class="kicker">Por dentro</p>
+            <h2 id="galeria-titulo">Um escritório que reage ao vivo</h2>
+            <p class="section-sub">Temas, personalização, agentes com vida própria e um HUD feito para você agir rápido.</p>
+          </div>
+
+          <div class="gallery" data-gallery>
+            <div class="gallery-tabs" role="tablist" aria-label="Capturas do projeto">
+              <button class="tab is-active" type="button" role="tab" id="tab-night" aria-controls="panel-night" aria-selected="true" data-gallery-tab="night">Temas</button>
+              <button class="tab" type="button" role="tab" id="tab-panel" aria-controls="panel-panel" aria-selected="false" tabindex="-1" data-gallery-tab="panel">Personalizar</button>
+              <button class="tab" type="button" role="tab" id="tab-agent" aria-controls="panel-agent" aria-selected="false" tabindex="-1" data-gallery-tab="agent">Agente &amp; atenção</button>
+              <button class="tab" type="button" role="tab" id="tab-mobile" aria-controls="panel-mobile" aria-selected="false" tabindex="-1" data-gallery-tab="mobile">Mobile</button>
+            </div>
+
+            <div class="gallery-panel is-active" role="tabpanel" id="panel-night" aria-labelledby="tab-night" data-gallery-panel="night">
+              <figure>
+                <img src="img/gallery-night.webp" width="1440" height="900" loading="lazy" alt="Escritório no tema Noite, com piso escuro, janelas noturnas, plantas e tapete moderno." />
+                <figcaption><strong>Tema Noite + decoração.</strong> Quatro temas (Clássico, Crepúsculo, Noite e Pastel), plantas, tapetes, sofá e móveis configuráveis.</figcaption>
+              </figure>
+            </div>
+            <div class="gallery-panel" role="tabpanel" id="panel-panel" aria-labelledby="tab-panel" data-gallery-panel="panel" hidden>
+              <figure>
+                <img src="img/gallery-panel.webp" width="1440" height="900" loading="lazy" alt="Painel Personalizar escritório com identidade, tema, decoração, nomes das salas e opções de salvar, importar e restaurar." />
+                <figcaption><strong>Painel Personalizar.</strong> Identidade, temas, decoração, nomes das salas e apelidos/cores dos agentes — com salvar, exportar/importar JSON e restaurar padrão.</figcaption>
+              </figure>
+            </div>
+            <div class="gallery-panel" role="tabpanel" id="panel-agent" aria-labelledby="tab-agent" data-gallery-panel="agent" hidden>
+              <figure>
+                <img src="img/gallery-agent.webp" width="1440" height="900" loading="lazy" alt="Cartão do agente Ana mostrando status, mensagens não lidas, workspace, tarefa atual, thread, sessão, última atividade e timeline." />
+                <figcaption><strong>Cartão do agente.</strong> Não lidas explícitas, workspace (nome e tamanho), tarefa, thread, sessão, última atividade e histórico — mais Central de atenção, busca, filtros e <kbd>Ctrl</kbd>+<kbd>K</kbd>.</figcaption>
+              </figure>
+            </div>
+            <div class="gallery-panel" role="tabpanel" id="panel-mobile" aria-labelledby="tab-mobile" data-gallery-panel="mobile" hidden>
+              <figure class="figure-mobile">
+                <img src="img/gallery-mobile.webp" width="390" height="844" loading="lazy" alt="Visão mobile do escritório virtual em uma tela de 390 por 844 pixels." />
+                <figcaption><strong>No celular.</strong> O escritório inteiro cabe na tela, com barra recolhível e painéis acessíveis por toque e teclado.</figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section features" id="recursos" aria-labelledby="recursos-titulo">
+        <div class="container">
+          <div class="section-heading">
+            <p class="kicker">Recursos</p>
+            <h2 id="recursos-titulo">Feito para entender o time de relance</h2>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-card">
+              <h3><span class="feature-ico" aria-hidden="true">▦</span> 16 mesas em pods + vagas extras</h3>
+              <p>Ilhas com orientações variadas, corredores e mesas frente a frente. Acima de 16 agentes, as vagas extras ficam de pé — ninguém divide computador.</p>
+              <ul class="tag-list">
+                <li>pods</li><li>mesas em L</li><li>overflow</li><li>pathfinding A*</li>
+              </ul>
+            </article>
+            <article class="feature-card">
+              <h3><span class="feature-ico" aria-hidden="true">✦</span> Vida e interação visual</h3>
+              <p>Digitação, pausas curtas, balões e conversas entre ociosos, além de passeios à copa, lounge ou recepção — só visual: o status real nunca é alterado.</p>
+              <ul class="tag-list">
+                <li>digitação</li><li>café</li><li>conversas</li><li>reduced-motion</li>
+              </ul>
+            </article>
+            <article class="feature-card">
+              <h3><span class="feature-ico" aria-hidden="true">◈</span> Dados precisos do OpenBot</h3>
+              <p>Não lidas, workspace, thread, sessão, tarefa e última atividade lidos do banco SQLite em modo somente leitura. Nada de conteúdo de conversa ou caminho absoluto vai para a tela.</p>
+              <ul class="tag-list">
+                <li>node:sqlite</li><li>read-only</li><li>SSE ao vivo</li>
+              </ul>
+            </article>
+            <article class="feature-card">
+              <h3><span class="feature-ico" aria-hidden="true">◎</span> Central de atenção e busca</h3>
+              <p>Fila priorizada de bloqueados e não lidas, busca por nome/papel/tarefa, filtros, paleta com <kbd>Ctrl</kbd>+<kbd>K</kbd>, notificações opcionais do navegador, timeline filtrável e botão de copiar resumo.</p>
+              <ul class="tag-list">
+                <li>atenção</li><li>filtros</li><li>Ctrl+K</li><li>notificações</li><li>timeline</li>
+              </ul>
+            </article>
+            <article class="feature-card">
+              <h3><span class="feature-ico" aria-hidden="true">◐</span> Personalize o escritório</h3>
+              <p>Identidade, 4 temas, decoração, nomes das salas e apelidos/cores dos agentes. Exporte e importe a configuração em JSON ou volte ao padrão.</p>
+              <ul class="tag-list">
+                <li>Clássico</li><li>Crepúsculo</li><li>Noite</li><li>Pastel</li>
+              </ul>
+            </article>
+            <article class="feature-card">
+              <h3><span class="feature-ico" aria-hidden="true">⌘</span> Stack simples e arte procedural</h3>
+              <p>Node.js 22+, TypeScript, React, Vite, Zustand e PixiJS 8. Toda a arte é desenhada em canvas, sem imagens externas nem CDN — e o Docker entrega app + API num processo só.</p>
+              <ul class="tag-list">
+                <li>TypeScript</li><li>React</li><li>PixiJS 8</li><li>Docker</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section quickstart" id="como-rodar" aria-labelledby="rodar-titulo">
+        <div class="container quickstart-grid">
+          <div class="quickstart-copy">
+            <p class="kicker">Em minutos</p>
+            <h2 id="rodar-titulo">Como rodar no seu OpenBot</h2>
+            <p class="section-sub">
+              Você só precisa de <strong>Node.js 22.13+</strong> — ou apenas Docker na VPS. O OpenBot é opcional:
+              sem ele, o modo demonstração funciona em qualquer máquina (use <code>?source=demo</code> ou abra a fonte Demonstração).
+            </p>
+            <ol class="steps">
+              <li><span class="step-n">1</span><div><strong>Baixe o código</strong><p>Copie o repositório para a sua máquina ou servidor.</p></div></li>
+              <li><span class="step-n">2</span><div><strong>Rode localmente</strong><p>API em <code>127.0.0.1:8787</code> e interface em <code>127.0.0.1:5173</code>.</p></div></li>
+              <li><span class="step-n">3</span><div><strong>Ou use Docker</strong><p>Container único com interface + API, pronto para sua VPS. O banco do OpenBot é montado somente para leitura.</p></div></li>
+            </ol>
+            <div class="privacy-box">
+              <h3>Privacidade por padrão</h3>
+              <ul>
+                <li>SQLite sempre aberto com <code>readOnly: true</code>.</li>
+                <li>Apenas leitura: nunca envia mensagens nem acorda agentes.</li>
+                <li>Sem login, conta, chave de API ou telemetria.</li>
+                <li>Configuração de personalização fica local (arquivo JSON).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="terminal" aria-label="Comandos para rodar o projeto">
+            <div class="terminal-bar">
+              <span class="win-dots"><i></i><i></i><i></i></span>
+              <span>terminal</span>
+            </div>
+
+            <div class="terminal-block">
+              <div class="terminal-head">
+                <h3>Local (desenvolvimento)</h3>
+                <button class="copy-btn" type="button" data-copy-target="cmd-local">Copiar</button>
+              </div>
+              <pre id="cmd-local"><code><span class="t-prompt">$</span> git clone https://github.com/Kaduh15/escritorio-virtual.git
+<span class="t-prompt">$</span> cd escritorio-virtual
+<span class="t-prompt">$</span> npm install
+<span class="t-prompt">$</span> npm run dev
+<span class="t-comment"># API em 127.0.0.1:8787 · interface em 127.0.0.1:5173</span></code></pre>
+            </div>
+
+            <div class="terminal-block">
+              <div class="terminal-head">
+                <h3>Produção em um processo</h3>
+                <button class="copy-btn" type="button" data-copy-target="cmd-prod">Copiar</button>
+              </div>
+              <pre id="cmd-prod"><code><span class="t-prompt">$</span> npm start
+<span class="t-comment"># compila e sobe em http://127.0.0.1:4173</span>
+
+<span class="t-comment"># ou teste sem o OpenBot:</span>
+<span class="t-prompt">$</span> npm run build &amp;&amp; npx tsx src/server/main.ts --serve --port 4173</code></pre>
+            </div>
+
+            <div class="terminal-block">
+              <div class="terminal-head">
+                <h3>VPS com Docker</h3>
+                <button class="copy-btn" type="button" data-copy-target="cmd-docker">Copiar</button>
+              </div>
+              <pre id="cmd-docker"><code><span class="t-prompt">$</span> cp .env.example .env
+<span class="t-comment"># ajuste OPENBOT_DATA_DIR se o OpenBot estiver em outro lugar</span>
+<span class="t-prompt">$</span> docker compose up -d --build
+<span class="t-comment"># opcional: publique só no loopback com Tailscale serve</span>
+<span class="t-prompt">$</span> sudo tailscale serve --bg --https=8443 http://127.0.0.1:4173</code></pre>
+            </div>
+
+            <p class="terminal-note">
+              Guia completo (variáveis, API, personalização e solução de problemas) no
+              <a href="https://github.com/Kaduh15/escritorio-virtual#readme" target="_blank" rel="noopener noreferrer">README do repositório</a>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section faq" id="faq" aria-labelledby="faq-titulo">
+        <div class="container">
+          <div class="section-heading">
+            <p class="kicker">Perguntas frequentes</p>
+            <h2 id="faq-titulo">Antes de rodar</h2>
+          </div>
+          <div class="faq-list">
+            <details>
+              <summary>Preciso ter o OpenBot instalado para experimentar?</summary>
+              <p>Não. O projeto inclui um time fictício de 8 agentes em modo demonstração. Sem o banco do OpenBot, ele abre automaticamente a demonstração — ou use <code>?source=demo</code> na URL.</p>
+            </details>
+            <details>
+              <summary>Ele altera meu banco ou meus agentes?</summary>
+              <p>Não. O SQLite é aberto em modo <code>readOnly</code> e o app nunca envia mensagens, acorda agentes ou grava no banco. A leitura dos workspaces também é somente leitura e só usa nome da pasta e tamanho.</p>
+            </details>
+            <details>
+              <summary>Preciso de conta, chave ou serviço na nuvem?</summary>
+              <p>Não. Tudo roda localmente ou no seu próprio servidor. A interface não carrega scripts, fontes ou imagens de terceiros e não tem telemetria.</p>
+            </details>
+            <details>
+              <summary>Funciona no celular?</summary>
+              <p>Sim. O layout é responsivo a partir de 390px de largura, com barra lateral recolhível e painéis acessíveis por toque e teclado.</p>
+            </details>
+            <details>
+              <summary>O que precisa estar montado no Docker?</summary>
+              <p>O diretório do banco do OpenBot (<code>OPENBOT_DATA_DIR</code>) e, opcionalmente, o de workspaces (<code>OPENBOT_AGENTS_HOST_DIR</code>), ambos somente leitura. A configuração de personalização fica em um volume próprio.</p>
+            </details>
+            <details>
+              <summary>Este projeto é afiliado ao OpenBot?</summary>
+              <p>Não. É um projeto independente feito pela comunidade, sem vínculo oficial com o OpenBot.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <span class="brand-name">Escritório Virtual</span>
+          <p>Um jeito mais humano de acompanhar seus agentes.</p>
+        </div>
+        <div class="footer-links">
+          <a href="#recursos">Recursos</a>
+          <a href="#como-rodar">Como rodar</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/Kaduh15/escritorio-virtual" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+        <p class="footer-note">
+          Feito com <strong>PixiJS 8</strong> + <strong>Node.js 22</strong> + <strong>TypeScript</strong>.
+          Projeto independente, não afiliado ao OpenBot. Open source e somente leitura.
+        </p>
+      </div>
+    </footer>
+
+    <div class="toast" role="status" aria-live="polite" data-toast></div>
+    <script src="script.js" defer></script>
+  </body>
+</html>
