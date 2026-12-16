@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentProps } from 'react';
-import type { OfficeConfig } from '../shared/officeConfig';
+import { useCallback, useEffect, useState } from 'react';
 import OfficeCanvas from './office/OfficeCanvas';
 import { ActivityTicker } from './components/ActivityTicker';
 import { AgentCard } from './components/AgentCard';
@@ -86,12 +85,6 @@ export default function App() {
 
   const activeSourceId = sourceId ?? source?.id ?? defaultSource;
 
-  // O motor visual recebe `config` como prop opcional; nesta worktree o tipo
-  // de OfficeCanvas ainda não a declara, então espalhamos com um cast mínimo.
-  const canvasConfigProps = { config } as unknown as Partial<
-    ComponentProps<typeof OfficeCanvas> & { config: OfficeConfig }
-  >;
-
   return (
     <div className="app" data-theme={config.appearance.theme}>
       <main className="stage" aria-label="Escritório virtual">
@@ -101,7 +94,7 @@ export default function App() {
           onSelectAgent={handleSelectAgent}
           followSelected={followSelected}
           sourceId={activeSourceId}
-          {...canvasConfigProps}
+          config={config}
         />
       </main>
 
