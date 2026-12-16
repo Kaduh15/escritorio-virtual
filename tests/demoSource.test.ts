@@ -60,6 +60,20 @@ describe('DemoSource', () => {
     }
   });
 
+  it('preenche os campos opcionais fictícios dos 8 agentes de forma coerente', () => {
+    const { source } = collect();
+    for (const agent of source.snapshot().agents) {
+      expect(agent.workspaceName).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
+      expect(agent.workspaceName).not.toContain('/');
+      expect(agent.threadTitle && agent.threadTitle.length).toBeGreaterThan(0);
+      expect(typeof agent.lastActivityAt).toBe('string');
+      expect(Number.isFinite(Date.parse(agent.lastActivityAt!))).toBe(true);
+      expect(agent.sessionState).toBe(agent.phase === 'idle' ? 'inactive' : 'active');
+    }
+    expect(new Set(source.snapshot().agents.map((agent) => agent.workspaceName)).size).toBe(8);
+    expect(new Set(source.snapshot().agents.map((agent) => agent.threadTitle)).size).toBe(8);
+  });
+
   it('avança até a reunião: sete agentes entram em reunião ao mesmo tempo e depois voltam', () => {
     const { source, events, updates } = collect();
     const ticksToMeeting = DEMO_MEETING_START_TICK - DEMO_START_TICK;

@@ -15,6 +15,8 @@ interface DemoAgentDef {
   hue: number;
   provider: string;
   model: string;
+  workspaceName: string;
+  threadTitle: string;
   steps: DemoStep[];
 }
 
@@ -47,6 +49,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 340,
     provider: 'demo',
     model: 'pesquisa',
+    workspaceName: 'agent-demo-ana',
+    threadTitle: 'Pesquisa de mercado',
     steps: [
       // antes da reunião (24)
       step(12, 'working', 'Mapear concorrentes'),
@@ -68,6 +72,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 210,
     provider: 'demo',
     model: 'frontend',
+    workspaceName: 'agent-demo-bruno',
+    threadTitle: 'Checkout e design system',
     steps: [
       step(9, 'working', 'Ajustar fluxo de checkout'),
       step(6, 'blocked', 'Aprovar deploy de sexta'),
@@ -86,6 +92,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 160,
     provider: 'demo',
     model: 'backend',
+    workspaceName: 'agent-demo-carla',
+    threadTitle: 'API de pedidos e filas',
     steps: [
       step(15, 'working', 'API de pedidos'),
       step(5, 'idle'),
@@ -103,6 +111,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 275,
     provider: 'demo',
     model: 'design',
+    workspaceName: 'agent-demo-diego',
+    threadTitle: 'Onboarding e app mobile',
     steps: [
       step(10, 'working', 'Novo fluxo de onboarding'),
       step(7, 'idle'),
@@ -121,6 +131,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 25,
     provider: 'demo',
     model: 'conteudo',
+    workspaceName: 'agent-demo-elisa',
+    threadTitle: 'Lançamento e newsletter',
     steps: [
       step(10, 'working', 'Roteiro do artigo de lançamento'),
       step(5, 'blocked', 'Revisar tom do artigo'),
@@ -140,6 +152,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 55,
     provider: 'demo',
     model: 'dados',
+    workspaceName: 'agent-demo-fabio',
+    threadTitle: 'Métricas e previsão de receita',
     steps: [
       step(13, 'working', 'Pipeline de métricas'),
       step(6, 'idle'),
@@ -157,6 +171,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 300,
     provider: 'demo',
     model: 'qa',
+    workspaceName: 'agent-demo-gabi',
+    threadTitle: 'Regressão e release',
     steps: [
       step(10, 'working', 'Testes de regressão'),
       step(6, 'idle'),
@@ -175,6 +191,8 @@ export const DEMO_TEAM: DemoAgentDef[] = [
     hue: 190,
     provider: 'demo',
     model: 'infra',
+    workspaceName: 'agent-demo-hugo',
+    threadTitle: 'Plantão de infraestrutura',
     steps: [
       // Hugo não participa da reunião: segue no plantão de infraestrutura.
       step(12, 'working', 'Monitorar deploy de produção'),
@@ -222,6 +240,8 @@ function toSnapshot(def: DemoAgentDef, current: DemoStep, updatedAt: string): Ag
   } else if (current.phase === 'meeting') {
     activity = { kind: 'meeting', label: 'Em reunião', detail: task };
   }
+  const sessionState =
+    current.phase === 'idle' || current.phase === 'stopped' ? 'inactive' : 'active';
   return {
     id: def.id,
     name: def.name,
@@ -236,6 +256,10 @@ function toSnapshot(def: DemoAgentDef, current: DemoStep, updatedAt: string): Ag
     provider: def.provider,
     model: def.model,
     updatedAt,
+    workspaceName: def.workspaceName,
+    threadTitle: def.threadTitle,
+    lastActivityAt: updatedAt,
+    sessionState,
   };
 }
 
