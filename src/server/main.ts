@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ServerMessage, SourceId, SourceInfo } from '../shared/types';
+import { OfficeConfigStore, resolveConfigDir } from './configStore';
 import { DemoSource } from './demoSource';
 import { OpenBotSource } from './openbotSource';
 import type { OfficeSource } from './source';
@@ -100,6 +101,8 @@ class SourceRegistry {
 }
 
 const registry = new SourceRegistry();
+const configStore = new OfficeConfigStore(resolveConfigDir());
+const MAX_CONFIG_BODY_BYTES = 32 * 1024;
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -116,19 +119,154 @@ const CONTENT_TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json',
 };
 
-function json(res: ServerResponse, status: number, body: unknown): void {
+function json(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  options: { head?: boolean; headers?: Record<string, string> } = {},
+): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Content-Length': Buffer.byteLength(payload),
+    ...options.headers,
   });
-  res.end(payload);
+  res.end(options.head ? undefined : payload);
 }
 
 function parseSourceId(value: string | null): SourceId | null {
   return value === 'demo' || value === 'openbot' ? value : null;
+}
+
+type BodyReadResult =
+  | { kind: 'ok'; buffer: Buffer }
+  | { kind: 'too-large' }
+  | { kind: 'error' };
+
+function readRequestBody(req: IncomingMessage, limit: number): Promise<BodyReadResult> {
+  return new Promise((resolvePromise) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+    };
+
+    const finish = (result: BodyReadResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolvePromise(result);
+    };
+
+    const onData = (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      size += buf.length;
+      if (size > limit) {
+        finish({ kind: 'too-large' });
+        // Para de ler imediatamente; o handler responde 413 com Connection: close.
+        req.pause();
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => finish({ kind: 'ok', buffer: Buffer.concat(chunks) });
+    const onError = () => finish({ kind: 'error' });
+    const onAborted = () => finish({ kind: 'error' });
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+  });
+}
+
+async function handleConfig(
+  req: IncomingMessage,
+  res: ServerResponse,
+  method: string,
+): Promise<void> {
+  if (method === 'GET' || method === 'HEAD') {
+    const config = configStore.load();
+    json(res, 200, { config }, { head: method === 'HEAD' });
+    return;
+  }
+
+  if (method !== 'PUT') {
+    res.writeHead(405, {
+      Allow: 'GET, HEAD, PUT',
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(JSON.stringify({ error: 'Método não permitido' }));
+    return;
+  }
+
+  const contentType = req.headers['content-type'];
+  const mediaType = typeof contentType === 'string' ? contentType.split(';')[0].trim().toLowerCase() : '';
+  if (mediaType !== 'application/json') {
+    json(res, 415, { error: 'Content-Type deve ser application/json.' });
+    req.resume();
+    return;
+  }
+
+  const declaredLength = Number(req.headers['content-length']);
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_CONFIG_BODY_BYTES) {
+    req.pause();
+    json(
+      res,
+      413,
+      { error: 'Configuração muito grande (máximo 32 KB).' },
+      { headers: { Connection: 'close' } },
+    );
+    return;
+  }
+
+  const body = await readRequestBody(req, MAX_CONFIG_BODY_BYTES);
+  if (body.kind === 'too-large') {
+    json(
+      res,
+      413,
+      { error: 'Configuração muito grande (máximo 32 KB).' },
+      { headers: { Connection: 'close' } },
+    );
+    return;
+  }
+  if (body.kind === 'error') {
+    if (!res.destroyed && !res.writableEnded) {
+      json(res, 400, { error: 'Não foi possível ler o corpo da requisição.' });
+    }
+    return;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body.buffer.toString('utf8'));
+  } catch {
+    json(res, 400, { error: 'JSON inválido.' });
+    return;
+  }
+
+  try {
+    const result = configStore.save(parsed);
+    if (!result.ok) {
+      json(res, 400, { error: 'Configuração inválida.', issues: result.issues });
+      return;
+    }
+    json(res, 200, { config: result.config });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    console.error(
+      `[escritorio-virtual] falha ao salvar a configuração${code ? ` (${code})` : ''}.`,
+    );
+    json(res, 500, { error: 'Não foi possível salvar a configuração.' });
+  }
 }
 
 function handleStream(req: IncomingMessage, res: ServerResponse, url: URL): void {
@@ -255,6 +393,11 @@ const server = createServer((req, res) => {
   }
 
   if (url.pathname.startsWith('/api/')) {
+    if (url.pathname === '/api/config') {
+      // Tratado antes da checagem genérica de métodos (aceita PUT, além de GET/HEAD).
+      void handleConfig(req, res, method);
+      return;
+    }
     if (url.pathname === '/api/stream') {
       // SSE exige GET persistente; HEAD ficaria pendurado e assinaria a fonte à toa.
       if (method !== 'GET') {

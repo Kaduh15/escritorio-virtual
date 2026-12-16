@@ -23,10 +23,13 @@ services:
       OFFICE_SOURCE: ${OFFICE_SOURCE:-openbot}
       OPENBOT_DB_PATH: /openbot/openbot.db
       OPENBOT_POLL_MS: ${OPENBOT_POLL_MS:-1000}
+      OFFICE_CONFIG_DIR: /config
     volumes:
       # Monta o DIRETÓRIO do banco (não só o arquivo) por causa do WAL/-shm.
       # O app sempre abre o SQLite com readOnly: true, então nunca escreve no banco.
       - "${OPENBOT_DATA_DIR:-/var/lib/openbot/.config/OpenBot}:/openbot"
+      # Volume gravável para office-config.json (o rootfs do container é read_only).
+      - escritorio-config:/config
     # O container roda como root apenas para conseguir ler o openbot.db (modo 600,
     # dono `openbot` na VPS). O sistema de arquivos do container é somente leitura.
     read_only: true
@@ -40,3 +43,6 @@ services:
       timeout: 4s
       retries: 3
       start_period: 8s
+
+volumes:
+  escritorio-config: {}

@@ -37,7 +37,7 @@ export interface Room {
 }
 
 export const ROOMS: Room[] = [
-  { id: 'work', name: 'MESAS', x1: 1, y1: 1, x2: 17, y2: 11, label: { gx: 9, gy: 10.7 } },
+  { id: 'work', name: 'MESAS', x1: 1, y1: 1, x2: 17, y2: 11, label: { gx: 9, gy: 12.45 } },
   { id: 'meeting', name: 'REUNIÃO', x1: 19, y1: 1, x2: 26, y2: 8, label: { gx: 23, gy: 7.85 } },
   { id: 'lounge', name: 'LOUNGE', x1: 1, y1: 13, x2: 10, y2: 19, label: { gx: 5.6, gy: 12.45 } },
   { id: 'cafe', name: 'COPA', x1: 12, y1: 13, x2: 17, y2: 19, label: { gx: 14.9, gy: 12.45 } },
@@ -97,8 +97,8 @@ export interface Desk {
   spot: Spot;
 }
 
-const DESK_DX = [2, 7, 12];
-const DESK_DY = [2, 5, 8];
+const DESK_DX = [2, 6, 10, 14];
+const DESK_DY = [1, 4, 7, 10];
 
 export const DESKS: Desk[] = (() => {
   const desks: Desk[] = [];
@@ -127,6 +127,100 @@ export const DESKS: Desk[] = (() => {
   }
   return desks;
 })();
+
+/**
+ * Spots de apoio para trabalho excedente quando há mais agentes precisando de
+ * mesa do que DESKS (16). Ficam de pé em células livres da sala de trabalho,
+ * sem monitor/cadeira próprios; cada agente excedente ocupa um spot único.
+ */
+export const DESK_OVERFLOW_SPOTS: Spot[] = [
+  { id: 'desk-overflow-0', group: 'desk', seat: { gx: 1.5, gy: 2.5 }, stand: [1, 2], facing: 'front', sit: false },
+  { id: 'desk-overflow-1', group: 'desk', seat: { gx: 1.5, gy: 5.5 }, stand: [1, 5], facing: 'front', sit: false },
+  { id: 'desk-overflow-2', group: 'desk', seat: { gx: 1.5, gy: 8.5 }, stand: [1, 8], facing: 'front', sit: false },
+  { id: 'desk-overflow-3', group: 'desk', seat: { gx: 1.5, gy: 11.5 }, stand: [1, 11], facing: 'front', sit: false },
+  { id: 'desk-overflow-4', group: 'desk', seat: { gx: 17.5, gy: 2.5 }, stand: [17, 2], facing: 'back', sit: false },
+  { id: 'desk-overflow-5', group: 'desk', seat: { gx: 17.5, gy: 5.5 }, stand: [17, 5], facing: 'back', sit: false },
+];
+
+export interface DeskAllocation {
+  /** Agentes com mesa real: id → índice em DESKS (0..DESKS.length-1). */
+  desks: Map<string, number>;
+  /** Agentes excedentes: id → índice em DESK_OVERFLOW_SPOTS (pode repetir além da capacidade). */
+  overflow: Map<string, number>;
+  /** Mapa persistido saneado: só mesas reais, sem índices de overflow. */
+  persisted: Map<string, number>;
+}
+
+/**
+ * Distribui mesas reais (persistidas/estáveis) e spots de apoio (overflow)
+ * entre os agentes que precisam de mesa. Função pura e determinística: a
+ * ordenação por id garante que o mesmo elenco sempre caia nos mesmos spots.
+ */
+export function allocateDesks(
+  neederIds: readonly string[],
+  stored: ReadonlyMap<string, number>,
+  preferredDesk: (id: string) => number,
+): DeskAllocation {
+  const ids = [...new Set(neederIds)].sort();
+  const persisted = new Map<string, number>();
+  for (const [id, idx] of stored) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= DESKS.length) continue;
+    if ([...persisted.values()].includes(idx)) continue;
+    persisted.set(id, idx);
+  }
+
+  const desks = new Map<string, number>();
+  const used = new Set<number>();
+
+  // 1. Mantém mesas persistidas de quem está precisando de mesa agora.
+  for (const id of ids) {
+    const idx = persisted.get(id);
+    if (idx === undefined) continue;
+    if (!used.has(idx)) {
+      desks.set(id, idx);
+      used.add(idx);
+    } else {
+      persisted.delete(id);
+    }
+  }
+  // 2. Descarta persistências antigas que colidem com mesas em uso.
+  for (const [id, idx] of [...persisted]) {
+    if (!desks.has(id) && used.has(idx)) persisted.delete(id);
+  }
+  // 3. Novos agentes recebem a mesa livre preferida (hash + sondagem linear).
+  for (const id of ids) {
+    if (desks.has(id)) continue;
+    const rawPreferred = preferredDesk(id);
+    const safePreferred = Number.isFinite(rawPreferred) ? Math.trunc(rawPreferred) : 0;
+    const preferred = ((safePreferred % DESKS.length) + DESKS.length) % DESKS.length;
+    let free = -1;
+    for (let k = 0; k < DESKS.length; k += 1) {
+      const cand = (preferred + k) % DESKS.length;
+      if (!used.has(cand)) {
+        free = cand;
+        break;
+      }
+    }
+    if (free < 0) continue;
+    for (const [otherId, otherIdx] of [...persisted]) {
+      if (otherIdx === free) persisted.delete(otherId);
+    }
+    desks.set(id, free);
+    used.add(free);
+    persisted.set(id, free);
+  }
+
+  // 4. Excedentes vão a spots de apoio determinísticos (ordem por id).
+  const overflow = new Map<string, number>();
+  let rank = 0;
+  for (const id of ids) {
+    if (desks.has(id)) continue;
+    overflow.set(id, rank % DESK_OVERFLOW_SPOTS.length);
+    rank += 1;
+  }
+
+  return { desks, overflow, persisted };
+}
 
 export const MEETING_TABLE = {
   x1: 21,

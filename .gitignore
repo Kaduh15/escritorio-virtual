@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-server/
+data/
 release/
 .env
 .env.local

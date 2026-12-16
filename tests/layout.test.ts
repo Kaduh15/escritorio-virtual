@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BLOCKED_CELLS,
   CAFE_SPOTS,
+  DESK_OVERFLOW_SPOTS,
   DESKS,
   GLASS_PANELS,
   GRID_H,
@@ -71,8 +72,18 @@ describe('layout do escritório', () => {
   });
 
   it('conta as mesas, cadeiras e spots de descanso', () => {
-    expect(DESKS).toHaveLength(9);
-    expect(new Set(DESKS.map((d) => d.id)).size).toBe(9);
+    expect(DESKS).toHaveLength(16);
+    expect(new Set(DESKS.map((d) => d.id)).size).toBe(16);
+    expect(new Set(DESKS.map((d) => d.index)).size).toBe(16);
+    expect(new Set(DESKS.map((d) => d.spot.id)).size).toBe(16);
+    expect(new Set(DESKS.map((d) => d.spot.seat.gx + ',' + d.spot.seat.gy)).size).toBe(16);
+    expect(DESK_OVERFLOW_SPOTS.length).toBeGreaterThanOrEqual(4);
+    expect(DESK_OVERFLOW_SPOTS.length).toBeLessThanOrEqual(6);
+    expect(new Set(DESK_OVERFLOW_SPOTS.map((s) => s.id)).size).toBe(DESK_OVERFLOW_SPOTS.length);
+    expect(DESK_OVERFLOW_SPOTS.every((s) => s.group === 'desk' && s.sit === false)).toBe(true);
+    expect(new Set(DESK_OVERFLOW_SPOTS.map((s) => `${s.stand[0]},${s.stand[1]}`)).size).toBe(
+      DESK_OVERFLOW_SPOTS.length,
+    );
     // 8 lugares para a mesa de reunião (o time da demo leva 7 agentes juntos).
     expect(MEETING_SPOTS).toHaveLength(8);
     expect(LOUNGE_SPOTS.length).toBeGreaterThanOrEqual(6);
@@ -85,21 +96,51 @@ describe('layout do escritório', () => {
 
   it('posiciona as mesas em células bloqueadas e livres de sobreposição', () => {
     const seen = new Set<string>();
+    const cells = new Set<string>();
     for (const desk of DESKS) {
       const key = `${desk.dx},${desk.dy}`;
       expect(seen.has(key), `mesa duplicada em ${key}`).toBe(false);
       seen.add(key);
-      expect(isBlocked(desk.dx, desk.dy), `célula da mesa ${desk.id} deveria estar bloqueada`).toBe(true);
-      expect(isBlocked(desk.dx + 1, desk.dy), `célula da mesa ${desk.id} deveria estar bloqueada`).toBe(true);
+      for (const [x, y] of [
+        [desk.dx, desk.dy],
+        [desk.dx + 1, desk.dy],
+      ] as const) {
+        const cellKey = `${x},${y}`;
+        expect(cells.has(cellKey), `mesa sobreposta em ${cellKey}`).toBe(false);
+        cells.add(cellKey);
+        expect(roomAt(x + 0.5, y + 0.5).id, `célula ${cellKey} da ${desk.id} fora da sala work`).toBe('work');
+        expect(isBlocked(x, y), `célula da mesa ${desk.id} deveria estar bloqueada`).toBe(true);
+      }
       expect(desk.center.gx).toBeCloseTo(desk.dx + 1);
       expect(desk.center.gy).toBeCloseTo(desk.dy + 0.5);
       expect(roomAt(desk.center.gx, desk.center.gy).id).toBe('work');
+      expect(roomAt(desk.spot.seat.gx, desk.spot.seat.gy).id).toBe('work');
+      expect(roomAt(desk.spot.stand[0] + 0.5, desk.spot.stand[1] + 0.5).id).toBe('work');
+    }
+    // A sala de trabalho só tem células bloqueadas pelas 16 mesas (sem bloqueios órfãos).
+    for (let y = 1; y <= 11; y += 1) {
+      for (let x = 1; x <= 17; x += 1) {
+        expect(isBlocked(x, y), `bloqueio inesperado em ${x},${y}`).toBe(cells.has(`${x},${y}`));
+      }
+    }
+    // Spots de apoio ficam na sala de trabalho, em células livres e distintas das mesas.
+    for (const spot of DESK_OVERFLOW_SPOTS) {
+      expect(roomAt(spot.seat.gx, spot.seat.gy).id, `${spot.id} fora da sala work`).toBe('work');
+      expect(roomAt(spot.stand[0] + 0.5, spot.stand[1] + 0.5).id).toBe('work');
+      expect(isWalkable(spot.stand[0], spot.stand[1])).toBe(true);
+      expect(cells.has(`${spot.stand[0]},${spot.stand[1]}`)).toBe(false);
     }
   });
 
   it('mantém todos os assentos fora de células bloqueadas e dentro da grade', () => {
-    const allSpots: Spot[] = [...DESKS.map((d) => d.spot), ...MEETING_SPOTS, ...LOUNGE_POOL];
-    expect(allSpots.length).toBe(9 + 8 + LOUNGE_POOL.length);
+    const allSpots: Spot[] = [
+      ...DESKS.map((d) => d.spot),
+      ...DESK_OVERFLOW_SPOTS,
+      ...MEETING_SPOTS,
+      ...LOUNGE_POOL,
+    ];
+    expect(allSpots.length).toBe(16 + DESK_OVERFLOW_SPOTS.length + 8 + LOUNGE_POOL.length);
+    expect(new Set(allSpots.map((s) => s.id)).size).toBe(allSpots.length);
     for (const spot of allSpots) {
       const tx = Math.floor(spot.seat.gx);
       const ty = Math.floor(spot.seat.gy);
@@ -116,7 +157,12 @@ describe('layout do escritório', () => {
   });
 
   it('tem todos os tiles de apoio (stand) caminháveis', () => {
-    const allSpots: Spot[] = [...DESKS.map((d) => d.spot), ...MEETING_SPOTS, ...LOUNGE_POOL];
+    const allSpots: Spot[] = [
+      ...DESKS.map((d) => d.spot),
+      ...DESK_OVERFLOW_SPOTS,
+      ...MEETING_SPOTS,
+      ...LOUNGE_POOL,
+    ];
     for (const spot of allSpots) {
       const [x, y] = spot.stand;
       expect(Number.isInteger(x) && Number.isInteger(y), `stand de ${spot.id} não é inteiro`).toBe(true);
@@ -151,12 +197,30 @@ describe('layout do escritório', () => {
         expectReachable(desk.spot.stand, lounge.stand, `${desk.id} → ${lounge.id}`);
       }
     }
+    for (const spot of DESK_OVERFLOW_SPOTS) {
+      for (const meeting of MEETING_SPOTS) {
+        expectReachable(spot.stand, meeting.stand, `${spot.id} → ${meeting.id}`);
+      }
+      for (const lounge of loungeTargets) {
+        expectReachable(spot.stand, lounge.stand, `${spot.id} → ${lounge.id}`);
+      }
+      // Todo spot de apoio chega a todas as mesas e volta.
+      for (const desk of DESKS) {
+        expectReachable(spot.stand, desk.spot.stand, `${spot.id} → ${desk.id}`);
+        expectReachable(desk.spot.stand, spot.stand, `${desk.id} → ${spot.id}`);
+      }
+    }
   });
 
   it('liga a entrada da recepção a todos os spots (mesas, reunião, lounge e copa)', () => {
     expect(isWalkable(ENTRY_TILE[0], ENTRY_TILE[1])).toBe(true);
     expect(roomAt(ENTRY_TILE[0] + 0.5, ENTRY_TILE[1] + 0.5).id).toBe('reception');
-    const allSpots: Spot[] = [...DESKS.map((d) => d.spot), ...MEETING_SPOTS, ...LOUNGE_POOL];
+    const allSpots: Spot[] = [
+      ...DESKS.map((d) => d.spot),
+      ...DESK_OVERFLOW_SPOTS,
+      ...MEETING_SPOTS,
+      ...LOUNGE_POOL,
+    ];
     for (const spot of allSpots) {
       expectReachable(ENTRY_TILE, spot.stand, `entrada → ${spot.id}`);
     }
@@ -248,6 +312,7 @@ describe('layout do escritório', () => {
     expect(isWalkable(nx, ny)).toBe(true);
     expect(Math.hypot(nx + 0.5 - 23.5, ny + 0.5 - 4.5)).toBeLessThanOrEqual(1.5);
     // Ponto já caminhável permanece na mesma célula.
-    expect(nearestWalkable(3.5, 4.5)).toEqual([3, 4]);
+    expect(isWalkable(5, 3)).toBe(true);
+    expect(nearestWalkable(5.5, 3.5)).toEqual([5, 3]);
   });
 });

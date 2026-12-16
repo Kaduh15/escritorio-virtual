@@ -248,6 +248,31 @@ tests/                     testes unitários (Vitest)
 No modo de desenvolvimento a API roda em `127.0.0.1:8787`; com `--serve` (produção), o mesmo
 processo serve `dist/` e a API em `127.0.0.1:4173`.
 
+### Personalização (API e persistência)
+
+A personalização do escritório (identidade, tema, decoração, letreiros das salas e
+apelidos/matiz dos agentes) é exposta pela API local e persistida em JSON:
+
+- `GET /api/config` (e `HEAD`) — devolve `{ config }` já normalizado (padrões se o arquivo
+  ainda não existir ou estiver inválido).
+- `PUT /api/config` — recebe JSON (`Content-Type: application/json`, corpo de até **32 KB**),
+  valida (versão `1`, enums e limites; veja `src/shared/officeConfig.ts`), grava de forma atômica
+  e devolve `200 { config }`. Erros: `400` JSON inválido ou `{ error: 'Configuração inválida.', issues }`,
+  `413` corpo grande demais, `415` Content-Type incorreto e `500` falha de gravação. Campos
+  desconhecidos são descartados e campos ausentes usam os padrões.
+
+O arquivo fica em `office-config.json` dentro do diretório definido por `OFFICE_CONFIG_DIR`
+(padrão local: `data/office-config.json`, ignorado pelo git; no Docker Compose: `/config`,
+volume nomeado `escritorio-config`). A interface de personalização (painel "Personalizar")
+chega na Onda 2.
+
+```bash
+curl http://127.0.0.1:4173/api/config
+curl -X PUT http://127.0.0.1:4173/api/config \
+  -H 'Content-Type: application/json' \
+  -d '{"appearance":{"theme":"dusk"},"identity":{"name":"Meu Escritório"}}'
+```
+
 ## Privacidade e segurança
 
 - **Somente leitura**: o banco do OpenBot é aberto com `readOnly: true` e nunca é criado,

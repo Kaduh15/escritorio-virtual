@@ -1918,7 +1918,7 @@ function drawSittingFrame(pen: PixelPen, ox: number, oy: number, s: AvatarSpec, 
     c.r(7, baseY + 18, 2, 2, s.pantsShade);
     c.r(2, baseY + 20, 3, 2, s.shoe);
     c.r(7, baseY + 20, 3, 2, s.shoe);
-    drawTorsoFront(c, s, 0, 0, baseY + 9);
+    drawTorsoFront(c, s, 0, 0, baseY);
     // Braços descansando no colo.
     drawHeadFront(c, s, baseY + bob);
   } else {

@@ -8,11 +8,13 @@ import { Application, Container, Sprite, Texture, type Ticker } from 'pixi.js';
 import { resolveBehavior, type ActionKind, type Behavior, type BubbleKind } from '../../domain/behavior';
 import type { AgentSnapshot, OfficePhase, SourceId } from '../../shared/types';
 import {
+  DESK_OVERFLOW_SPOTS,
   DESKS,
   LOUNGE_POOL,
   MEETING_SPOTS,
   WORLD_H,
   WORLD_W,
+  allocateDesks,
   findPath,
   nearestWalkable,
   project,
@@ -54,7 +56,7 @@ const MAX_ZOOM = 4.0;
 /** Retângulo de conteúdo do diorama usado no enquadramento inicial. */
 const FIT = { x: 38, y: 24, w: 788, h: 462 };
 const ENTRY_TILE: [number, number] = [25, 19];
-const DESK_STORAGE_KEY = 'escritorio-virtual:desks';
+const DESK_STORAGE_KEY = 'escritorio-virtual:desks:v2';
 /** ~3,9 tiles/s: entrada → mesa em 6–10 s e mesa → reunião em 5–9 s. */
 const WALK_SPEED = 3.9;
 const SETTLE_TIME = 0.24;
@@ -160,9 +162,9 @@ function sitDepthBias(spot: Spot): number {
 }
 
 /**
- * Deslocamento lateral (em pixels lógicos) de quem divide a mesa com outro
- * agente. ±11 px mantém os sprites (16 px) e os balões separados sem parecer
- * que estão sentados no mesmo pixel.
+ * Deslocamento lateral (em pixels lógicos) de quem divide um spot com outro
+ * agente (ex.: transbordo de reunião/lounge). ±11 px mantém sprites e balões
+ * separados sem parecer que estão no mesmo pixel. Mesas não compartilham PC.
  */
 function sharedOffset(rank: number): { x: number; y: number } {
   if (rank <= 0) return { x: 0, y: 0 };
@@ -855,8 +857,9 @@ export class OfficeScene {
       entity.behavior = behaviors.get(agent.id) ?? entity.behavior;
     }
 
-    // 3. Mesas estáveis por agente (hash + localStorage), com compartilhamento se >9.
-    const deskByAgent = this.assignDesks(validAgents);
+    // 3. Mesas estáveis por agente (hash + localStorage) e spots de apoio
+    // para quem excede as 16 mesas (nunca dois agentes no mesmo PC).
+    const { desks: deskByAgent, overflow: overflowByAgent } = this.assignDesks(validAgents, behaviors);
     for (const [id, entity] of this.entities) {
       entity.deskIndex = deskByAgent.get(id) ?? null;
     }
@@ -876,8 +879,13 @@ export class OfficeScene {
       const room = this.roomAssignments.get(agent.id);
 
       if (behavior.place === 'desk') {
-        const deskIdx = deskByAgent.get(agent.id) ?? 0;
-        spot = DESKS[deskIdx].spot;
+        const deskIdx = deskByAgent.get(agent.id);
+        if (deskIdx !== undefined) {
+          spot = DESKS[deskIdx].spot;
+        } else {
+          const overflowIdx = overflowByAgent.get(agent.id);
+          if (overflowIdx !== undefined) spot = DESK_OVERFLOW_SPOTS[overflowIdx];
+        }
       } else if (behavior.place === 'meeting') {
         const idx = room?.place === 'meeting' ? room.idx : 0;
         if (idx < MEETING_SPOTS.length) spot = MEETING_SPOTS[idx];
@@ -922,31 +930,34 @@ export class OfficeScene {
     this.refreshNameTag(this.selectedId);
   }
 
-  private assignDesks(agents: AgentSnapshot[]): Map<string, number> {
-    const used = new Set<number>();
-    const result = new Map<string, number>();
-    let dirty = false;
+  private assignDesks(
+    agents: AgentSnapshot[],
+    behaviors: Map<string, Behavior>,
+  ): { desks: Map<string, number>; overflow: Map<string, number> } {
+    const needers: string[] = [];
     for (const agent of agents) {
-      let idx = this.deskAssignments.get(agent.id);
-      if (idx === undefined || idx < 0 || idx >= DESKS.length || used.has(idx)) {
-        const preferred = hashString(agent.id) % DESKS.length;
-        let free = -1;
-        for (let k = 0; k < DESKS.length; k += 1) {
-          const cand = (preferred + k) % DESKS.length;
-          if (!used.has(cand)) {
-            free = cand;
-            break;
-          }
-        }
-        idx = free >= 0 ? free : preferred;
-        this.deskAssignments.set(agent.id, idx);
-        dirty = true;
-      }
-      used.add(idx);
-      result.set(agent.id, idx);
+      const behavior = behaviors.get(agent.id);
+      if (behavior?.place === 'desk') needers.push(agent.id);
     }
-    if (dirty) saveDeskStore(this.deskAssignments);
-    return result;
+    const allocation = allocateDesks(
+      needers,
+      this.deskAssignments,
+      (id) => hashString(id) % DESKS.length,
+    );
+    let dirty = allocation.persisted.size !== this.deskAssignments.size;
+    if (!dirty) {
+      for (const [id, idx] of allocation.persisted) {
+        if (this.deskAssignments.get(id) !== idx) {
+          dirty = true;
+          break;
+        }
+      }
+    }
+    if (dirty) {
+      this.deskAssignments = allocation.persisted;
+      saveDeskStore(this.deskAssignments);
+    }
+    return { desks: allocation.desks, overflow: allocation.overflow };
   }
 
   private assignRooms(agents: AgentSnapshot[], behaviors: Map<string, Behavior>): void {
@@ -1180,6 +1191,7 @@ export class OfficeScene {
         if (e.deskIndex !== i || e.mode !== 'arrived' || e.spot?.id !== deskSpotId) continue;
         if (!primary || e.sharedRank < primary.sharedRank) primary = e;
       }
+      // Cada mesa tem no máximo um ocupante (overflow tem deskIndex null).
       const state: MonitorState = primary ? phaseToMonitor(primary.data.phase) : 'off';
       if (mon.state !== state) {
         mon.state = state;
