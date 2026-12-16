@@ -99,6 +99,33 @@ export function IconAlert(props: IconProps) {
   );
 }
 
+export function IconSliders(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M2.5 4.5h6M11.5 4.5h2M2.5 8h2M7.5 8h6M2.5 11.5h6M11.5 11.5h2" />
+      <circle cx="10" cy="4.5" r="1.5" />
+      <circle cx="6" cy="8" r="1.5" />
+      <circle cx="10" cy="11.5" r="1.5" />
+    </StrokeIcon>
+  );
+}
+
+export function IconDownload(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M8 2v8M5 7l3 3 3-3M2.5 11.5v1.3a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2v-1.3" />
+    </StrokeIcon>
+  );
+}
+
+export function IconUpload(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M8 10.5v-8M5 5.5l3-3 3 3M2.5 11.5v1.3a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2v-1.3" />
+    </StrokeIcon>
+  );
+}
+
 export function IconMonitor(props: IconProps) {
   return (
     <StrokeIcon {...props}>

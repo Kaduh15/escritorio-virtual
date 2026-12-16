@@ -5,11 +5,12 @@ import {
   resolveBehavior,
   type Tone,
 } from '../../domain/behavior';
+import { getAgentOverride, type AgentOverride } from '../../shared/officeConfig';
 import type { AgentSnapshot, SourceId, SourceInfo } from '../../shared/types';
 import type { ConnectionStatus } from '../store';
 import { useOfficeStore } from '../store';
 import { Avatar } from './Avatar';
-import { IconAlert, IconClose, IconPanelLeft, LogoMark } from './Icons';
+import { IconAlert, IconClose, IconPanelLeft, IconSliders, LogoMark } from './Icons';
 import { SourceSwitch } from './SourceSwitch';
 import { Clock } from './Timers';
 
@@ -18,6 +19,7 @@ interface SidebarProps {
   onOpen: () => void;
   onClose: () => void;
   onSelectAgent: (id: string) => void;
+  onOpenCustomize: () => void;
 }
 
 const GROUP_ORDER: { label: string; tone: Tone }[] = [
@@ -86,27 +88,33 @@ function GroupHeading({ group, headingId }: { group: AgentGroup; headingId: stri
 
 interface AgentRowProps {
   agent: AgentSnapshot;
+  override?: AgentOverride;
   selected: boolean;
   onSelect: (id: string) => void;
 }
 
-const AgentRow = memo(function AgentRow({ agent, selected, onSelect }: AgentRowProps) {
+const AgentRow = memo(function AgentRow({ agent, override, selected, onSelect }: AgentRowProps) {
   const behavior = resolveBehavior(agent);
   const unread = agent.unreadCount > 0 ? agent.unreadCount : 0;
   const unreadLabel = plural(unread, 'mensagem não lida', 'mensagens não lidas');
-
+  const alias = override?.alias?.trim();
+  const displayName = alias ? alias : agent.name;
+  const displayHue = typeof override?.hue === 'number' ? override.hue : agent.hue;
   return (
     <button
       type="button"
       className="agent-row"
       aria-pressed={selected}
+      aria-label={alias ? `${alias} (${agent.name}) — ${behavior.note}` : undefined}
       title={behavior.note}
       onClick={() => onSelect(agent.id)}
     >
-      <Avatar name={agent.name} hue={agent.hue} size="sm" />
+      <Avatar name={displayName} hue={displayHue} size="sm" />
       <span className="agent-row__body">
         <span className="agent-row__top">
-          <span className="agent-row__name">{agent.name}</span>
+          <span className="agent-row__name" title={alias ? `${alias} (${agent.name})` : undefined}>
+            {displayName}
+          </span>
           <span className="agent-row__role">{agent.role}</span>
         </span>
         <span className="agent-row__note">{behavior.note}</span>
@@ -169,7 +177,8 @@ function Notice({ tone, text, onDismiss }: NoticeProps) {
   );
 }
 
-export function Sidebar({ open, onOpen, onClose, onSelectAgent }: SidebarProps) {
+export function Sidebar({ open, onOpen, onClose, onSelectAgent, onOpenCustomize }: SidebarProps) {
+  const config = useOfficeStore((state) => state.config);
   const sources = useOfficeStore((state) => state.sources);
   const source = useOfficeStore((state) => state.source);
   const sourceId = useOfficeStore((state) => state.sourceId);
@@ -190,7 +199,10 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent }: SidebarProps) 
   const badgeSource = source ?? activeInfo;
   const badge = resolveStatusBadge(connection, badgeSource, fatalError);
   const mode = source?.mode ?? (activeId === 'demo' ? 'demo' : 'live');
-  const subtitle = mode === 'demo' ? 'modo demonstração' : 'agentes do OpenBot ao vivo';
+  const identityName = config.identity.name.trim() || 'Escritório Virtual';
+  const identitySubtitle =
+    config.identity.subtitle.trim() ||
+    (mode === 'demo' ? 'modo demonstração' : 'agentes do OpenBot ao vivo');
 
   // Com o escritório vazio, o cartão central já explica o problema; o aviso inline
   // só aparece quando há agentes ou durante uma reconexão que preservou os dados.
@@ -202,21 +214,34 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent }: SidebarProps) 
 
   if (!open) {
     return (
-      <button
-        type="button"
-        className="sidebar-reopen"
-        onClick={onOpen}
-        aria-label="Abrir painel de agentes"
-        aria-expanded={false}
-        aria-controls="sidebar"
-        title="Abrir painel de agentes"
-      >
-        <span className="brand-mark brand-mark--sm">
-          <LogoMark size={18} />
-        </span>
-        <span className="sidebar-reopen__label">Agentes</span>
-        {agents.length > 0 ? <span className="count-badge">{agents.length}</span> : null}
-      </button>
+      <div className="sidebar-reopen-group">
+        <button
+          type="button"
+          className="sidebar-reopen"
+          onClick={onOpen}
+          aria-label="Abrir painel de agentes"
+          aria-expanded={false}
+          aria-controls="sidebar"
+          title="Abrir painel de agentes"
+        >
+          <span className="brand-mark brand-mark--sm">
+            <LogoMark size={18} />
+          </span>
+          <span className="sidebar-reopen__label">Agentes</span>
+          {agents.length > 0 ? <span className="count-badge">{agents.length}</span> : null}
+        </button>
+        <button
+          type="button"
+          className="sidebar-reopen customize-reopen"
+          onClick={onOpenCustomize}
+          aria-label="Personalizar escritório"
+          aria-haspopup="dialog"
+          title="Personalizar escritório"
+        >
+          <IconSliders size={16} />
+          <span className="sidebar-reopen__label">Personalizar</span>
+        </button>
+      </div>
     );
   }
 
@@ -236,8 +261,12 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent }: SidebarProps) 
               <LogoMark size={24} />
             </span>
             <div className="brand__text">
-              <h1 className="brand__title">Escritório Virtual</h1>
-              <p className="brand__subtitle">{subtitle}</p>
+              <h1 className="brand__title" title={identityName}>
+                {identityName}
+              </h1>
+              <p className="brand__subtitle" title={identitySubtitle}>
+                {identitySubtitle}
+              </p>
             </div>
           </div>
 
@@ -280,6 +309,7 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent }: SidebarProps) 
                       <li key={agent.id}>
                         <AgentRow
                           agent={agent}
+                          override={getAgentOverride(config, agent.id)}
                           selected={agent.id === selectedAgentId}
                           onSelect={onSelectAgent}
                         />
@@ -293,18 +323,29 @@ export function Sidebar({ open, onOpen, onClose, onSelectAgent }: SidebarProps) 
         </div>
 
         <footer className="sidebar__footer">
-          <span className="sidebar__legend">Arraste para mover · Role para dar zoom</span>
           <button
             type="button"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label="Recolher painel de agentes"
-            aria-expanded={true}
-            aria-controls="sidebar"
-            title="Recolher painel"
+            className="customize-open-btn"
+            onClick={onOpenCustomize}
+            aria-haspopup="dialog"
           >
-            <IconPanelLeft size={16} />
+            <IconSliders size={15} />
+            Personalizar
           </button>
+          <div className="sidebar__footer-row">
+            <span className="sidebar__legend">Arraste para mover · Role para dar zoom</span>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onClose}
+              aria-label="Recolher painel de agentes"
+              aria-expanded={true}
+              aria-controls="sidebar"
+              title="Recolher painel"
+            >
+              <IconPanelLeft size={16} />
+            </button>
+          </div>
         </footer>
       </aside>
     </>

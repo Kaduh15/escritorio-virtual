@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { cleanText, formatBytes, plural, resolveBehavior } from '../../domain/behavior';
 import type { OfficePhase, SourceInfo } from '../../shared/types';
-import { useOfficeStore } from '../store';
+import { resolveAgentDisplay, useOfficeStore } from '../store';
 import { Avatar } from './Avatar';
 import { IconClose, IconTarget } from './Icons';
 import { DurationText } from './Timers';
@@ -30,6 +30,7 @@ export function AgentCard() {
       : null,
   );
   const source: SourceInfo | null = useOfficeStore((state) => state.source);
+  const config = useOfficeStore((state) => state.config);
   const followSelected = useOfficeStore((state) => state.followSelected);
   const selectAgent = useOfficeStore((state) => state.selectAgent);
   const toggleFollow = useOfficeStore((state) => state.toggleFollow);
@@ -47,18 +48,24 @@ export function AgentCard() {
   if (!agent) return null;
 
   const behavior = resolveBehavior(agent);
+  const display = resolveAgentDisplay(config, agent);
+  const showOriginalName = display.name !== agent.name;
   const task = cleanText(agent.currentTask, 180) ?? '—';
   const unread = agent.unreadCount > 0 ? String(agent.unreadCount) : '—';
   const unreadHint =
     agent.unreadCount > 0 ? plural(agent.unreadCount, 'não lida', 'não lidas') : null;
 
   return (
-    <aside className="agent-card" aria-label={`Detalhes de ${agent.name}`}>
+    <aside className="agent-card" aria-label={`Detalhes de ${display.name}`}>
       <header className="agent-card__head">
-        <Avatar name={agent.name} hue={agent.hue} size="lg" />
+        <Avatar name={display.name} hue={display.hue} size="lg" />
         <div className="agent-card__identity">
-          <h2 className="agent-card__name">{agent.name}</h2>
-          <p className="agent-card__role">{agent.role}</p>
+          <h2 className="agent-card__name" title={display.name}>
+            {display.name}
+          </h2>
+          <p className="agent-card__role" title={showOriginalName ? agent.name : agent.role}>
+            {showOriginalName ? `${agent.role} · ${agent.name}` : agent.role}
+          </p>
         </div>
         <button
           type="button"

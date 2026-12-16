@@ -1,4 +1,13 @@
 import { create } from 'zustand';
+import {
+  createDefaultOfficeConfig,
+  getAgentOverride,
+  validateOfficeConfig,
+  type AgentOverride,
+  type OfficeConfig,
+  type OfficeThemeId,
+  type RoomKey,
+} from '../shared/officeConfig';
 import type {
   AgentSnapshot,
   OfficeEvent,
@@ -161,6 +170,153 @@ function syncSourceParam(id: SourceId): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Configuração do escritório (personalização do HUD)
+// ---------------------------------------------------------------------------
+
+export type ConfigSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+export type ConfigImportResult =
+  | { ok: true; config: OfficeConfig }
+  | { ok: false; message: string; issues: string[] };
+
+const CONFIG_FILE_BASE = 'escritorio-virtual-config';
+
+function withConfig(
+  config: OfficeConfig,
+  patch: Partial<OfficeConfig>,
+): OfficeConfig {
+  return { ...config, ...patch };
+}
+
+/** Extrai uma OfficeConfig válida da resposta de /api/config (direta ou `{config}`). */
+export function extractConfigFromResponse(data: unknown): OfficeConfig | null {
+  const candidate = isRecord(data) && 'config' in data ? data.config : data;
+  const result = validateOfficeConfig(candidate);
+  return result.ok ? result.config : null;
+}
+
+/** Serializa a configuração para exportação (JSON legível com quebra de linha final). */
+export function serializeConfig(config: OfficeConfig): string {
+  return `${JSON.stringify(config, null, 2)}\n`;
+}
+
+/** Nome de arquivo de exportação derivado da identidade (slug seguro). */
+export function configFilename(config: OfficeConfig): string {
+  const slug = config.identity.name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase()
+    .slice(0, 40);
+  return slug ? `${slug}-config.json` : `${CONFIG_FILE_BASE}.json`;
+}
+
+/** Lê e valida o texto de um arquivo JSON importado, com mensagens claras. */
+export function parseConfigFileText(text: string): ConfigImportResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return {
+      ok: false,
+      message: 'O arquivo selecionado não contém um JSON válido.',
+      issues: ['Verifique se o arquivo foi exportado pelo Escritório Virtual e tente novamente.'],
+    };
+  }
+  const result = validateOfficeConfig(parsed);
+  if (!result.ok) {
+    return {
+      ok: false,
+      message: 'O arquivo não contém uma configuração válida do escritório.',
+      issues: result.issues,
+    };
+  }
+  return { ok: true, config: result.config };
+}
+
+export function withIdentity(
+  config: OfficeConfig,
+  patch: Partial<OfficeConfig['identity']>,
+): OfficeConfig {
+  return withConfig(config, { identity: { ...config.identity, ...patch } });
+}
+
+export function withTheme(config: OfficeConfig, theme: OfficeThemeId): OfficeConfig {
+  return withConfig(config, { appearance: { ...config.appearance, theme } });
+}
+
+export function withDecor(
+  config: OfficeConfig,
+  patch: Partial<OfficeConfig['decor']>,
+): OfficeConfig {
+  return withConfig(config, { decor: { ...config.decor, ...patch } });
+}
+
+export function withRoom(config: OfficeConfig, key: RoomKey, value: string): OfficeConfig {
+  return withConfig(config, { rooms: { ...config.rooms, [key]: value } });
+}
+
+/** Atualiza (ou remove) o override de um agente de forma imutável. */
+export function withAgentOverride(
+  config: OfficeConfig,
+  agentId: string,
+  patch: { alias?: string | null; hue?: number | null },
+): OfficeConfig {
+  const id = agentId.trim();
+  if (!id) return config;
+  const existing: AgentOverride = { ...(config.agents[id] ?? {}) };
+
+  if (patch.alias !== undefined) {
+    if (patch.alias === null || patch.alias.trim() === '') delete existing.alias;
+    else existing.alias = patch.alias;
+  }
+  if (patch.hue !== undefined) {
+    if (patch.hue === null || !Number.isFinite(patch.hue)) delete existing.hue;
+    else existing.hue = Math.min(359, Math.max(0, Math.round(patch.hue)));
+  }
+
+  const agents = { ...config.agents };
+  if (existing.alias === undefined && existing.hue === undefined) delete agents[id];
+  else agents[id] = existing;
+  return withConfig(config, { agents });
+}
+
+export function withoutAgentOverride(config: OfficeConfig, agentId: string): OfficeConfig {
+  const id = agentId.trim();
+  if (!id || !(id in config.agents)) return config;
+  const agents = { ...config.agents };
+  delete agents[id];
+  return withConfig(config, { agents });
+}
+
+/** Nome e matiz efetivos de um agente considerando o override (via getAgentOverride). */
+export function resolveAgentDisplay(
+  config: OfficeConfig,
+  agent: Pick<AgentSnapshot, 'id' | 'name' | 'hue'>,
+): { name: string; hue: number; customized: boolean } {
+  const override = getAgentOverride(config, agent.id);
+  const alias = override?.alias?.trim();
+  return {
+    name: alias ? alias : agent.name,
+    hue: typeof override?.hue === 'number' ? override.hue : agent.hue,
+    customized: Boolean(alias || typeof override?.hue === 'number'),
+  };
+}
+
+function configErrorMessage(data: unknown, status: number): string {
+  const base =
+    isRecord(data) && typeof data.error === 'string' && data.error.trim()
+      ? data.error.trim()
+      : `Não foi possível salvar a configuração (HTTP ${status}).`;
+  const issues =
+    isRecord(data) && Array.isArray(data.issues)
+      ? data.issues.filter((issue): issue is string => typeof issue === 'string')
+      : [];
+  return issues.length > 0 ? `${base} ${issues.join(' ')}` : base;
+}
+
 export interface OfficeStore {
   /** Buscando a lista de fontes em /api/sources. */
   booting: boolean;
@@ -180,7 +336,27 @@ export interface OfficeStore {
   fatalError: boolean;
   hasSnapshot: boolean;
 
+  /** Configuração aplicada no HUD (inclui edições locais ainda não salvas). */
+  config: OfficeConfig;
+  configLoaded: boolean;
+  configDirty: boolean;
+  saveStatus: ConfigSaveStatus;
+  configError: string | null;
+
   init: () => Promise<void>;
+  loadConfig: () => Promise<void>;
+  saveConfig: () => Promise<void>;
+  restoreDefaultConfig: () => Promise<void>;
+  importConfigText: (text: string) => ConfigImportResult;
+  updateIdentity: (patch: Partial<OfficeConfig['identity']>) => void;
+  updateTheme: (theme: OfficeThemeId) => void;
+  updateDecor: (patch: Partial<OfficeConfig['decor']>) => void;
+  updateRoom: (key: RoomKey, value: string) => void;
+  setAgentOverride: (
+    agentId: string,
+    patch: { alias?: string | null; hue?: number | null },
+  ) => void;
+  clearAgentOverride: (agentId: string) => void;
   setSource: (id: SourceId) => void;
   retry: () => void;
   selectAgent: (id: string | null) => void;
@@ -317,6 +493,154 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
   connectionError: null,
   fatalError: false,
   hasSnapshot: false,
+
+  config: createDefaultOfficeConfig(),
+  configLoaded: false,
+  configDirty: false,
+  saveStatus: 'idle',
+  configError: null,
+
+  loadConfig: async () => {
+    try {
+      const response = await fetch('/api/config', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data: unknown = await response.json();
+      const config = extractConfigFromResponse(data);
+      if (!config) throw new Error('Resposta inesperada de /api/config');
+      if (get().configDirty) set({ configLoaded: true });
+      else set({ config, configLoaded: true });
+    } catch {
+      // Fallback silencioso para os padrões; edições locais já feitas são preservadas.
+      if (get().configDirty) set({ configLoaded: true });
+      else set({ config: createDefaultOfficeConfig(), configLoaded: true });
+    }
+  },
+
+  saveConfig: async () => {
+    const submitted = get().config;
+    const local = validateOfficeConfig(submitted);
+    if (!local.ok) {
+      set({
+        saveStatus: 'error',
+        configError: `Corrija a configuração antes de salvar: ${local.issues.join(' ')}`,
+      });
+      return;
+    }
+    set({ saveStatus: 'saving', configError: null });
+    try {
+      const response = await fetch('/api/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(local.config),
+      });
+      let data: unknown = null;
+      try {
+        data = await response.json();
+      } catch {
+        // resposta sem JSON; tratada abaixo
+      }
+      if (!response.ok) throw new Error(configErrorMessage(data, response.status));
+      const normalized = extractConfigFromResponse(data) ?? local.config;
+      if (get().config === submitted) {
+        set({
+          config: normalized,
+          configDirty: false,
+          saveStatus: 'saved',
+          configError: null,
+        });
+      } else {
+        // O usuário editou durante o salvamento: mantém as edições locais como rascunho.
+        set({ saveStatus: 'idle', configError: null });
+      }
+    } catch (error) {
+      set({
+        saveStatus: 'error',
+        configError:
+          error instanceof Error && error.message
+            ? error.message
+            : 'Não foi possível salvar a configuração. Tente novamente.',
+      });
+    }
+  },
+
+  restoreDefaultConfig: async () => {
+    set({
+      config: createDefaultOfficeConfig(),
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    });
+    await get().saveConfig();
+  },
+
+  importConfigText: (text) => {
+    const result = parseConfigFileText(text);
+    if (!result.ok) return result;
+    set({
+      config: result.config,
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    });
+    return result;
+  },
+
+  updateIdentity: (patch) => {
+    set((state) => ({
+      config: withIdentity(state.config, patch),
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    }));
+  },
+
+  updateTheme: (theme) => {
+    set((state) => ({
+      config: withTheme(state.config, theme),
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    }));
+  },
+
+  updateDecor: (patch) => {
+    set((state) => ({
+      config: withDecor(state.config, patch),
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    }));
+  },
+
+  updateRoom: (key, value) => {
+    set((state) => ({
+      config: withRoom(state.config, key, value),
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    }));
+  },
+
+  setAgentOverride: (agentId, patch) => {
+    set((state) => ({
+      config: withAgentOverride(state.config, agentId, patch),
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    }));
+  },
+
+  clearAgentOverride: (agentId) => {
+    set((state) => ({
+      config: withoutAgentOverride(state.config, agentId),
+      configDirty: true,
+      saveStatus: 'idle',
+      configError: null,
+    }));
+  },
 
   init: async () => {
     if (initStarted) return;
